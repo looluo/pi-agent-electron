@@ -24,13 +24,13 @@ npm run typecheck  # renderer + electron tsconfigs
 npm test           # node:test suites under pi-web/src
 ```
 
-Architecture notes live in [`electron/AGENTS.md`](electron/AGENTS.md); decisions in [`docs/adr/`](docs/adr/); vocabulary in [`GLOSSARY.md`](GLOSSARY.md).
+Decisions live in [`docs/adr/`](docs/adr/); vocabulary in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## Layout
 
 ```
 electron/           main process (services + IPC registration) and preload bridge
-pi-web/src/         renderer (React SPA, forked from agegr/pi-web at v0.8.9, synced through v0.8.11)
+pi-web/src/         renderer (React SPA, forked from agegr/pi-web at v0.8.9, synced through v0.20.0)
 out/                build output (main.mjs, preload.js, renderer/)
 release/            electron-builder output (portable directory)
 ```
