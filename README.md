@@ -24,8 +24,6 @@ npm run typecheck  # renderer + electron tsconfigs
 npm test           # node:test suites under pi-web/src
 ```
 
-Decisions live in [`docs/adr/`](docs/adr/); vocabulary in [`GLOSSARY.md`](GLOSSARY.md).
-
 ## Layout
 
 ```
