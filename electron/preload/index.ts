@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { PiBridge } from "../../pi-web/src/lib/pi-ipc";
 
 /**
  * Typed renderer facade (spec Q8): resource APIs are named methods; agent
@@ -17,7 +18,7 @@ type AgentEventFrame =
 
 const token = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-contextBridge.exposeInMainWorld("pi", {
+const api: PiBridge = {
   // agent
   agentNew: (body: unknown) => ipcRenderer.invoke("pi:agent:new", body),
   agentCommand: (sessionId: string, command: unknown) =>
@@ -217,4 +218,6 @@ contextBridge.exposeInMainWorld("pi", {
   httpProxyGet: () => ipcRenderer.invoke("pi:settings:http-proxy:get"),
   httpProxyPut: (body: { enabled: boolean; httpProxy?: string }) => ipcRenderer.invoke("pi:settings:http-proxy:put", body),
   sessionExport: (id: string) => ipcRenderer.invoke("pi:sessions:export", id),
-});
+};
+
+contextBridge.exposeInMainWorld("pi", api);

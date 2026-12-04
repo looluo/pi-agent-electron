@@ -13,7 +13,7 @@
     "package:mac": "electron-vite build && electron-builder --mac --dir --config.npmRebuild=false --publish never",
     "package:mac:dmg": "electron-vite build && electron-builder --mac dmg --config.npmRebuild=false --publish never",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint . && node --experimental-strip-types --test \"pi-web/src/lib/electron-architecture.test.mjs\"",
     "test": "node --experimental-strip-types --test \"pi-web/src/**/*.test.mjs\"",
     "test:e2e": "electron-vite build && playwright test",
     "package:zip": "npm run package:dir && powershell -Command \"Compress-Archive -Path release/win-unpacked/* -DestinationPath release/Pi-Agent-App-%npm_package_version%-portable.zip -Force\""
