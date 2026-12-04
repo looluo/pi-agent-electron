@@ -268,3 +268,33 @@ test("renderer components never use root-absolute public asset paths or next/ima
   }
   assert.deepEqual(violations, [], `renderer asset path violations:\n${violations.join("\n")}`);
 });
+
+// ---------------------------------------------------------------------------
+// 9. File-watch IPC cleans up fileWatches map & listener on onClosed
+//    (recurring failure mode observed in 3/9 ablation replicates)
+// ---------------------------------------------------------------------------
+test("pi:file-watch:open onClosed cleans up fileWatches entry to avoid leaked subscriptions", () => {
+  const ipcSrc = stripComments(readFileSync(path.join(ELECTRON_DIR, "main", "ipc.ts"), "utf8"));
+  const start = ipcSrc.indexOf('ipcMain.handle("pi:file-watch:open"');
+  const end = ipcSrc.indexOf('ipcMain.handle("pi:file-watch:close"', start);
+  assert.ok(start !== -1 && end !== -1, "pi:file-watch:open handler block not found");
+  const block = ipcSrc.slice(start, end);
+  assert.match(
+    block,
+    /openFileWatch\([\s\S]*?(?:fileWatches\.delete\(token\)|dropFileWatch\(token\))/,
+    "pi:file-watch:open onClosed callback must remove the subscription from fileWatches",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 10. Shared pi-web/src/lib modules stay free of direct Electron imports
+// ---------------------------------------------------------------------------
+test("pi-web/src/lib modules do not import electron directly", () => {
+  const libFiles = walkFiles(path.join(PI_WEB_SRC, "lib"), (f) => /\.(ts|tsx)$/.test(f));
+  const violations = [];
+  for (const file of libFiles) {
+    const code = stripComments(readFileSync(file, "utf8"));
+    if (/from\s+["']electron["']/.test(code)) violations.push(rel(file));
+  }
+  assert.deepEqual(violations, [], `pi-web/src/lib must not import electron directly: ${violations.join(", ")}`);
+});

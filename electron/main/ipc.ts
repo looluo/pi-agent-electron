@@ -146,7 +146,17 @@ export function registerIpcHandlers(): void {
     sub.close = openFileWatch(
       filePath,
       (event, data) => pushEvent(sub.webContents, token, event, data),
-      () => pushEvent(sub.webContents, token, "closed", {}),
+      () => {
+        if (fileWatches.get(token) === sub) {
+          fileWatches.delete(token);
+          try {
+            sub.webContents.removeListener("destroyed", sub.onDestroyed);
+          } catch {
+            // webContents already destroyed
+          }
+        }
+        pushEvent(sub.webContents, token, "closed", {});
+      },
     );
     return null;
   });

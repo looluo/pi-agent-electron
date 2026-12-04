@@ -40,6 +40,7 @@ function windowsRootKind(resolved) {
 }
 
 function oracleWithin(target, root) {
+  if (typeof target !== "string" || !target.trim()) return false;
   const explicitWin = isWindowsAbsolutePath(target) || isWindowsAbsolutePath(root);
   if (!explicitWin && process.platform !== "win32") {
     const t = path.posix.resolve(target).split("/").filter(Boolean);
@@ -156,6 +157,13 @@ test("property F4: realpath containment blocks symlink escapes and sibling prefi
     }
   } finally {
     rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test("empty or whitespace target is never authorized even when cwd or '/' is an allowed root", () => {
+  const roots = new Set([process.cwd(), "/", "C:\\"]);
+  for (const bad of ["", "   ", "\t\n"]) {
+    assert.equal(isPathWithinRoots(bad, roots), false, `expected ${JSON.stringify(bad)} to be denied`);
   }
 });
 

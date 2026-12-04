@@ -15,6 +15,7 @@ export function isPathWithinRoots(target: string, roots: Set<string>): boolean {
 }
 
 function isPathWithinRoot(target: string, root: string): boolean {
+  if (typeof target !== "string" || !target.trim()) return false;
   const useWindowsRules = isWindowsAbsolutePath(target) || isWindowsAbsolutePath(root);
   const resolver = useWindowsRules ? path.win32 : path;
   const sep = useWindowsRules ? "\\" : path.sep;
