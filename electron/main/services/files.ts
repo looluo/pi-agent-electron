@@ -25,6 +25,8 @@ import { resolveDirentIsDirectory } from "@/lib/file-dirent";
 import { isFilePathReferencedBySession } from "@/lib/session-file-references";
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { readTextPreviewChunk } from "@/lib/text-preview";
+import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
+import { resolveEditableFile } from "@/lib/text-edit-write";
 
 /**
  * Port of app/api/files/[...path] (GET) serving through the in-process
@@ -39,21 +41,6 @@ const IGNORED_NAMES = new Set([
 ]);
 
 const IGNORED_SUFFIXES = [".pyc"];
-
-const EXT_TO_LANGUAGE: Record<string, string> = {
-  ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript",
-  mjs: "javascript", cjs: "javascript", py: "python", rb: "ruby",
-  go: "go", rs: "rust", java: "java", kt: "kotlin", swift: "swift",
-  c: "c", cpp: "cpp", h: "c", hpp: "cpp", cs: "csharp",
-  html: "html", htm: "html", css: "css", scss: "css", less: "css",
-  json: "json", jsonl: "json", yaml: "yaml", yml: "yaml",
-  toml: "toml", xml: "xml", md: "markdown", mdx: "markdown",
-  sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
-  sql: "sql", graphql: "graphql", gql: "graphql",
-  dockerfile: "dockerfile", tf: "hcl", hcl: "hcl",
-  env: "bash", gitignore: "bash", txt: "text",
-  pdf: "pdf", docx: "word",
-};
 
 function getLanguage(filePath: string): string {
   const base = path.basename(filePath).toLowerCase();
@@ -274,6 +261,15 @@ export async function handleFilesAllowLink(
   }
 }
 
+function isEditableFile(filePath: string, allowedRoots: Set<string>): boolean {
+  try {
+    resolveEditableFile(filePath, allowedRoots);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleFilesGet(
   filePath: string,
   rawType: string,
@@ -363,7 +359,12 @@ export async function handleFilesGet(
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
       const language = getLanguage(filePath);
-      return json({ ...chunk, language, size: stat.size });
+      // Editing goes through the explorer's write checks: a file only a
+      // session referenced, a link, or one inside .git is shown but not edited.
+      if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
+        chunk.edit = { editable: false, reason: "access" };
+      }
+      return json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
     }
 
     if (type === "download") {
@@ -380,6 +381,7 @@ export async function handleFilesGet(
       const documentMime = getDocumentMime(filePath);
       return json({
         size: stat.size,
+        mtime: stat.mtime.toISOString(),
         language: getLanguage(filePath),
         mime: imageMime || audioMime || videoMime || documentMime || "text/plain",
         previewKind: documentPreviewKind(filePath),

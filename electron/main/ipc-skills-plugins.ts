@@ -10,12 +10,14 @@ import {
   skillsUpdate,
 } from "./services/skills";
 import { pluginsAction, pluginsCheck, pluginsList } from "./services/plugins";
+import { webPluginsList, webPluginsModule } from "./services/web-plugins";
 import { sessionExport } from "./services/export";
 
 export function registerSkillsPluginsHandlers(): void {
   // skills
   ipcMain.handle("pi:skills:list", (_e, cwd: string | null) => skillsList(cwd));
-  ipcMain.handle("pi:skills:content", (_e, cwd: string | null, filePath: string | null) => skillsContent(cwd, filePath));
+  ipcMain.handle("pi:skills:content", (_e, cwd: string | null, filePath: string | null, document?: string | null) =>
+    skillsContent(cwd, filePath, document));
   ipcMain.handle("pi:skills:toggle", (_e, filePath: string, disable: boolean) => skillsToggle(filePath, disable));
   ipcMain.handle("pi:skills:bulk-toggle", (_e, filePaths: string[], disable: boolean) =>
     skillsBulkToggle(filePaths ?? [], disable));
@@ -30,6 +32,15 @@ export function registerSkillsPluginsHandlers(): void {
     pluginsCheck(body as Parameters<typeof pluginsCheck>[0]));
   ipcMain.handle("pi:plugins:action", (_e, body: Record<string, unknown>) =>
     pluginsAction(body as Parameters<typeof pluginsAction>[0]));
+
+  // web plugins (ADR 0008)
+  ipcMain.handle("pi:web-plugins:list", (_e, sessionId: string | null, cwd: string | null) =>
+    webPluginsList(sessionId ?? null, cwd ?? null));
+  ipcMain.handle(
+    "pi:web-plugins:module",
+    (_e, params: { sessionId?: string | null; cwd?: string | null; tool?: string | null; request?: string | null }) =>
+      webPluginsModule(params ?? {}),
+  );
 
   // export
   ipcMain.handle("pi:sessions:export", async (_e, id: string) => {

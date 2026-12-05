@@ -8,6 +8,7 @@
 // code/accepted semantics prompt rejection handling depends on.
 
 import { missingCwdFromBody } from "./missing-cwd";
+import { bridge } from "./pi-ipc";
 
 export class AgentCommandError extends Error {
   constructor(
@@ -52,7 +53,7 @@ export async function sendAgentCommand<T = unknown>(
   options?: { signal?: AbortSignal },
 ): Promise<T> {
   void options;
-  const result = await window.pi.agentCommand(sessionId, command);
+  const result = await bridge().agentCommand(sessionId, command);
   if (!result.ok) {
     throw new AgentCommandError(
       result.error,

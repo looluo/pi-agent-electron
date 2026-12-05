@@ -1,6 +1,8 @@
+import { bridge } from "./pi-ipc";
+
 /** Renderer side of the explorer's `mkdir`, `move` and `delete` (`lib/file-manage.ts`) over IPC. */
 async function post(target: string, type: "mkdir" | "move" | "delete", body: object): Promise<{ path?: string }> {
-  const res = await window.pi.filesManage(target, type, body);
+  const res = await bridge().filesManage(target, type, body);
   const data = (res.body ?? {}) as { path?: string; error?: string };
   if (res.status < 200 || res.status >= 300) {
     throw new Error(data.error ?? `Request failed (HTTP ${res.status})`);
@@ -47,4 +49,29 @@ export function readFileEntryMention(dataTransfer: DragSource): string | null {
   } catch {
     return null;
   }
+}
+
+export type SaveTextFileResult =
+  | { ok: true; sha256: string }
+  | { ok: false; conflict: true }
+  | { ok: false; conflict: false; error: string };
+
+/**
+ * The file viewer's save (`?type=write`, ADR 0009): `base` is the hash of the
+ * bytes the editor started from. A conflict means the file changed on disk
+ * and nothing was written.
+ */
+export async function saveTextFile(filePath: string, text: string, base: string): Promise<SaveTextFileResult> {
+  let res: { status: number; body: Record<string, unknown> | null };
+  try {
+    res = await bridge().filesWrite(filePath, { text, base });
+  } catch (error) {
+    return { ok: false, conflict: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  const data = (res.body ?? {}) as { sha256?: string; error?: string };
+  if (res.status === 409) return { ok: false, conflict: true };
+  if (res.status < 200 || res.status >= 300 || typeof data.sha256 !== "string") {
+    return { ok: false, conflict: false, error: data.error ?? `Request failed (HTTP ${res.status})` };
+  }
+  return { ok: true, sha256: data.sha256 };
 }

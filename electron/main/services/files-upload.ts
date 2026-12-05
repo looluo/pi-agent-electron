@@ -4,7 +4,7 @@ import {
   inspectUploadTargets,
   parseUploadConflictStrategy,
   prepareUploadDestination,
-  replaceUploadFile,
+  replaceFileContents,
   validateUploadPaths,
 } from "@/lib/file-upload";
 import {
@@ -15,6 +15,8 @@ import {
   resolveManagedDirectory,
 } from "@/lib/file-manage";
 import { errorMessage } from "@/lib/errors";
+import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
+import { writeEditedTextFile } from "@/lib/text-edit-write";
 
 /**
  * Port of app/api/files/[...path] (POST): folder/file uploads (including
@@ -65,6 +67,33 @@ export async function filesManage(
     return { status: 400, body: { error: "Invalid file manage request type" } };
   } catch (error) {
     if (error instanceof FileManageError) {
+      return { status: error.status, body: { error: error.message } };
+    }
+    return { status: 500, body: { error: errorMessage(error) } };
+  }
+}
+
+/** The file viewer's save (ADR 0009): existing text file + { text, base } hash. */
+export async function filesWrite(
+  filePath: string,
+  rawBody: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const body = rawBody && typeof rawBody === "object"
+    ? rawBody as { text?: unknown; base?: unknown }
+    : null;
+  if (typeof body?.text === "string" && Buffer.byteLength(body.text, "utf8") > MAX_TEXT_EDIT_REQUEST_BYTES) {
+    return { status: 413, body: { error: "File too large to edit here" } };
+  }
+  try {
+    const result = await writeEditedTextFile(
+      filePath,
+      body?.text,
+      body?.base,
+      await getAllowedFileRoots(),
+    );
+    return { status: 200, body: result as unknown as Record<string, unknown> };
+  } catch (error) {
+    if (error instanceof FileManageError || error instanceof TextEditError) {
       return { status: error.status, body: { error: error.message } };
     }
     return { status: 500, body: { error: errorMessage(error) } };
@@ -129,6 +158,18 @@ export async function filesUpload(
   const uploaded: string[] = [];
   const skipped: string[] = [];
   const errors: Array<{ name: string; error: string }> = [];
+  // Files this upload wrote, by device and inode: on a case-insensitive disk
+  // `a.txt` and `A.txt` are one file, and the second never replaces the first.
+  const written = new Set<string>();
+  // A name gone since the check has no key: it is written again, as before.
+  const fileKey = (target: string): string | undefined => {
+    try {
+      const stat = fs.lstatSync(target);
+      return `${stat.dev}:${stat.ino}`;
+    } catch {
+      return undefined;
+    }
+  };
 
   let done = 0;
   for (const [index, file] of files.entries()) {
@@ -149,13 +190,19 @@ export async function filesUpload(
     try {
       const destination = prepareUploadDestination(uploadDir, uploadPath);
       if (conflictSet.has(uploadPath)) {
+        const key = fileKey(destination);
+        if (key && written.has(key)) {
+          throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
+        }
         // Keep the old entry intact until its complete replacement can be renamed over it
         // (a failed write must not lose the previous file).
-        await replaceUploadFile(destination, Buffer.from(file.bytes));
+        await replaceFileContents(destination, Buffer.from(file.bytes));
       } else {
         // `wx` refuses whatever appeared there since, a link included.
         await fs.promises.writeFile(destination, file.bytes, { flag: "wx" });
       }
+      const key = fileKey(destination);
+      if (key) written.add(key);
       uploaded.push(uploadPath);
     } catch (error) {
       const exists = (error as NodeJS.ErrnoException).code === "EEXIST";

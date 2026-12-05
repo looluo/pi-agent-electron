@@ -17,7 +17,7 @@ const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { peekPageId, useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { HIDDEN_PAGE_GRACE_MS } = await jiti.import("./usePageHidden.ts");
 const { installIpcBridgeAdapter } = await import("./__fixtures__/ipc-bridge-adapter.mjs");
-// useAgentSession's SESSION_LEASE_RENEW_INTERVAL_MS.
+// useSessionEventStream's SESSION_LEASE_RENEW_INTERVAL_MS.
 const SESSION_LEASE_RENEW_MS = 30_000;
 const {
   canReleaseHiddenEventStream,
@@ -429,9 +429,9 @@ test("the debug reader asks nothing and opens nothing, however often it reads", 
     assert.equal(snapshot.lease.renewIntervalMs, SESSION_LEASE_RENEW_MS);
     assert.equal(typeof snapshot.lease.renewStartedAt, "number");
     assert.equal(snapshot.lease.last.outcome, "reply");
-    // Fork (IPC lease): no HTTP status rides the invoke; the adapter cannot
-    // surface one, so the reader records null where the route recorded 200.
-    assert.equal(snapshot.lease.last.httpStatus, null);
+    // Fork (IPC lease): useSessionEventStream records 200 for a reply and null
+    // for error/unanswered outcomes.
+    assert.equal(snapshot.lease.last.httpStatus, 200);
     assert.deepEqual(snapshot.lease.last.reply, { running: false, awaitingInput: false, subagentsActive: false });
 
     // Reading all through the grace moves neither the release nor its check.

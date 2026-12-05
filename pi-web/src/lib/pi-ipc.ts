@@ -12,7 +12,7 @@ import type { AgentEventSourceLike } from "./agent-event-connection";
 
 export type IpcResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; code?: string; accepted?: boolean; notFound?: boolean };
+  | { ok: false; error: string; code?: string; accepted?: boolean; notFound?: boolean; status?: number; reason?: string; cwd?: string };
 
 export type AgentEventFrame =
   | { kind: "open" }
@@ -44,9 +44,17 @@ export interface PiBridge {
     thinkingLevel?: string;
   }>>;
   agentCommand(sessionId: string, command: unknown): Promise<IpcResult<unknown>>;
-  agentState(sessionId: string): Promise<{ running: boolean; state?: unknown }>;
+  agentState(sessionId: string): Promise<{ running: boolean; state?: unknown; error?: string; status?: number }>;
   agentLease(sessionId: string): Promise<{ running: boolean; awaitingInput: boolean; subagentsActive: boolean } | null>;
-  agentRunning(): Promise<{ sessionListVersion?: number; runningSessionIds: string[]; completionNotificationSuppressedSessionIds?: string[]; sessionUiStateRevision?: number | null }>;
+  agentRunning(): Promise<{
+    sessionListVersion?: number;
+    runningSessionIds: string[];
+    awaitingInputSessionIds?: string[];
+    completionNotificationSuppressedSessionIds?: string[];
+    subagentsActiveSessionIds?: string[];
+    sessionUiStateRevision?: number | null;
+    serverNow?: number;
+  }>;
   agentBashOutput(sessionId: string, path: string): Promise<IpcResult<{ output: string }>>;
   agentBashOutputDownload(sessionId: string, path: string): Promise<IpcResult<{ output: string }>>;
   subscribeAgentEvents(sessionId: string, onFrame: (frame: AgentEventFrame) => void): () => void;
@@ -67,6 +75,7 @@ export interface PiBridge {
   sessionsThinking(id: string, entryId: string, blockIndex: number): Promise<unknown>;
 
   filesManage(target: string, type: "mkdir" | "move" | "delete", body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
+  filesWrite(filePath: string, body: { text: string; base: string }): Promise<{ status: number; body: Record<string, unknown> | null }>;
   filesUploadCheck(directory: string, paths: string[]): Promise<{ status: number; body: Record<string, unknown> | null }>;
   filesUpload(directory: string, files: Array<{ name: string; path?: string; bytes: Uint8Array }>, conflict: string | null): Promise<{ status: number; body: Record<string, unknown> | null }>;
   onUploadProgress(listener: (progress: { done: number; total: number; fileName: string }) => void): () => void;
@@ -103,6 +112,7 @@ export interface PiBridge {
   fileIndex(cwd: string | null, q?: string | null): Promise<{ status: number; body: Record<string, unknown> | null }>;
 
   models(cwd: string | null, scope?: "all"): Promise<{ status: number; body: Record<string, unknown> | null }>;
+  modelsDefaultPut(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
   modelsConfigGet(): Promise<Record<string, unknown>>;
   modelsConfigPut(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
   modelsTest(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
@@ -133,6 +143,8 @@ export interface PiBridge {
   pluginsList(cwd: string | null): Promise<{ status: number; body: Record<string, unknown> | null }>;
   pluginsAction(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
   pluginsCheck(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
+  webPluginsList(sessionId: string | null, cwd: string | null): Promise<{ status: number; body: { cards: string[] } | { error: string } }>;
+  webPluginsModule(params: { sessionId?: string | null; cwd?: string | null; tool?: string | null; request?: string | null }): Promise<{ status: number; body: { code: string; version: string } | { error: string } }>;
   subagentsRun(id: string): Promise<{ status: number; body: Record<string, unknown> | null }>;
   subagentsAction(id: string, body: { action?: string; message?: string }): Promise<{ status: number; body: Record<string, unknown> | null }>;
   subagentsProfilesList(cwd: string): Promise<{ status: number; body: Record<string, unknown> | null }>;
@@ -215,6 +227,10 @@ export class IpcFileWatchSource {
     void sourceSessionId; // gating happens in main (allowed roots + session refs)
     this.unsubscribe = bridge().subscribeFileWatch(filePath, (frame) => {
       if (frame.event === "closed") {
+        const set = this.listeners.get("error");
+        if (set) {
+          for (const listener of set) listener({ data: "" });
+        }
         this.onerror?.(new Event("error"));
         return;
       }

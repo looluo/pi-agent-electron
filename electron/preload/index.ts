@@ -9,7 +9,7 @@ import type { PiBridge } from "../../pi-web/src/lib/pi-ipc";
 
 export type IpcResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; code?: string; accepted?: boolean; notFound?: boolean };
+  | { ok: false; error: string; code?: string; accepted?: boolean; notFound?: boolean; status?: number; reason?: string; cwd?: string };
 
 type AgentEventFrame =
   | { kind: "open" }
@@ -63,9 +63,11 @@ const api: PiBridge = {
   sessionsThinking: (id: string, entryId: string, blockIndex: number) =>
     ipcRenderer.invoke("pi:sessions:thinking", id, entryId, blockIndex),
 
-  // files: manage + upload + watch (GET goes through the pifile:// protocol)
+  // files: manage + write + upload + watch (GET goes through the pifile:// protocol)
   filesManage: (target: string, type: "mkdir" | "move" | "delete", body: unknown) =>
     ipcRenderer.invoke("pi:files:manage", target, type, body),
+  filesWrite: (filePath: string, body: { text: string; base: string }) =>
+    ipcRenderer.invoke("pi:files:write", filePath, body),
   filesUploadCheck: (directory: string, paths: string[]) =>
     ipcRenderer.invoke("pi:files:upload-check", directory, paths),
   filesUpload: (directory: string, files: Array<{ name: string; path?: string; bytes: Uint8Array }>, conflict: string | null) =>
@@ -135,6 +137,7 @@ const api: PiBridge = {
 
   // models & auth
   models: (cwd: string | null, scope?: "all") => ipcRenderer.invoke("pi:models", cwd, scope),
+  modelsDefaultPut: (body: unknown) => ipcRenderer.invoke("pi:models:default:put", body),
   modelsConfigGet: () => ipcRenderer.invoke("pi:models-config:get"),
   modelsConfigPut: (body: unknown) => ipcRenderer.invoke("pi:models-config:put", body),
   modelsTest: (body: unknown) => ipcRenderer.invoke("pi:models-config:test", body),
@@ -178,6 +181,10 @@ const api: PiBridge = {
   pluginsList: (cwd: string | null) => ipcRenderer.invoke("pi:plugins:list", cwd),
   pluginsAction: (body: unknown) => ipcRenderer.invoke("pi:plugins:action", body),
   pluginsCheck: (body: unknown) => ipcRenderer.invoke("pi:plugins:check", body),
+  webPluginsList: (sessionId: string | null, cwd: string | null) =>
+    ipcRenderer.invoke("pi:web-plugins:list", sessionId, cwd),
+  webPluginsModule: (params: { sessionId?: string | null; cwd?: string | null; tool?: string | null; request?: string | null }) =>
+    ipcRenderer.invoke("pi:web-plugins:module", params),
 
   // subagents
   subagentsRun: (id: string) => ipcRenderer.invoke("pi:subagents:run", id),

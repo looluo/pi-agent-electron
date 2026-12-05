@@ -1,5 +1,6 @@
-import type { AgentEventLike } from "@/lib/agent-event-wire";
+import type { ServerAgentEvent } from "@/lib/agent-events";
 import {
+  AGENT_EVENT_HEARTBEAT_MS,
   isEventIncludedInSnapshot,
   isNestedToolExecutionEvent,
   toClientAgentEvent,
@@ -44,10 +45,10 @@ const TOOL_UPDATE_COALESCE_MS = 150;
  *  repairable events (deltas, partial tool results) are dropped first. */
 const BUFFER_HIGH_WATER_EVENTS = 500;
 
-function isDroppableEvent(event: AgentEventLike): boolean {
-  if (event.type === "tool_execution_update") return true;
+function isDroppableEvent(event: ServerAgentEvent): boolean {
+  if (event.type === "tool_execution_update" || event.type === "bash_output") return true;
   if (event.type !== "message_update") return false;
-  const update = event.assistantMessageEvent;
+  const update: unknown = event.assistantMessageEvent;
   return typeof update === "object"
     && update !== null
     && typeof (update as { type?: unknown }).type === "string"
@@ -97,11 +98,11 @@ export async function openAgentEvents(
   try {
     const session = await sessionPromise;
 
-    const buffered: AgentEventLike[] = [];
+    const buffered: ServerAgentEvent[] = [];
     let snapshotPublished = false;
     // Coalesced tool updates: latest partial result per tool call, flushed on a
     // short timer so a burst crosses the IPC boundary once per call.
-    const pendingToolUpdates = new Map<string, AgentEventLike>();
+    const pendingToolUpdates = new Map<string, ServerAgentEvent>();
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const flushToolUpdates = () => {
       flushTimer = null;
@@ -110,7 +111,7 @@ export async function openAgentEvents(
       }
       pendingToolUpdates.clear();
     };
-    const forward = (event: AgentEventLike, snapshot: unknown) => {
+    const forward = (event: ServerAgentEvent, snapshot: unknown) => {
       if (isEventIncludedInSnapshot(event, snapshot)) return;
       // A call a tool made itself (a codemode script's) belongs to its parent's
       // card; forwarded here it would show as a top-level running tool.
@@ -119,7 +120,7 @@ export async function openAgentEvents(
       if (clientEvent) send(subscription, { kind: "event", data: JSON.stringify(clientEvent) });
     };
 
-    const stopListening = session.onEvent((event: AgentEventLike) => {
+    const stopListening = session.onEvent((event: ServerAgentEvent) => {
       if (!snapshotPublished) {
         // Bounded pre-snapshot buffering (6b0c6a5 adapted): drop repairable
         // events first, then oldest non-droppables, rather than grow forever.
@@ -148,10 +149,20 @@ export async function openAgentEvents(
       forward(event, session.streamingMessage);
     });
     if (subscription.closed) {
+      if (flushTimer) clearTimeout(flushTimer);
       stopListening();
       return;
     }
-    subscription.unsubscribe = stopListening;
+    // Keep AgentEventConnection's stale-stream watchdog alive during idle periods.
+    const heartbeat = setInterval(() => {
+      send(subscription, { kind: "event", data: JSON.stringify({ type: "heartbeat" }) });
+    }, AGENT_EVENT_HEARTBEAT_MS);
+    subscription.unsubscribe = () => {
+      clearInterval(heartbeat);
+      if (flushTimer) clearTimeout(flushTimer);
+      flushTimer = null;
+      stopListening();
+    };
 
     const snapshot = session.streamingMessage;
     send(subscription, {

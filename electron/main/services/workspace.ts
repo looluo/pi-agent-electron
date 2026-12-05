@@ -29,7 +29,9 @@ import { getProjectTrustStatus, trustProject } from "@/lib/project-trust";
 import { destroyRpcSessionsForCwd, hasBusyRpcSessionForCwd } from "@/lib/rpc-manager";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { getGitStatus, getGitFileDiff } from "@/lib/git-changes";
-import { projectGitEnvironment } from "@/lib/git-environment";
+import { readOnlyGitEnvironment } from "@/lib/git-environment";
+import { errorMessage } from "@/lib/errors";
+import { cwdMissingBody } from "@/lib/missing-cwd";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { buildEntriesFromFiles, filterFileEntries, type FileIndexEntry } from "@/lib/file-fuzzy";
 
@@ -55,8 +57,12 @@ export async function cwdValidate(cwd: string) {
   let stat: Stats;
   try {
     stat = statSync(normalizedCwd);
-  } catch {
-    return { status: 400, body: { error: `Directory does not exist: ${cwd}` } };
+  } catch (error) {
+    // Typed only when nothing is there: the page forgets such a folder
+    // (#1879), and must not forget one it merely could not read.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { status: 400, body: cwdMissingBody(cwd) };
+    return { status: 400, body: { error: errorMessage(error) } };
   }
   if (!stat.isDirectory()) {
     return { status: 400, body: { error: `Path is not a directory: ${cwd}` } };
@@ -189,9 +195,24 @@ async function checkCwdAllowed(cwd: string): Promise<{ error: string; status: nu
   return null;
 }
 
+/** True when `repoRoot`'s worktree list answers and `cwd` is none of its checkouts. */
+async function isRemovedFrom(repoRoot: string, cwd: string): Promise<boolean> {
+  try {
+    return findCurrentWorktreePath(await listWorktrees(repoRoot), cwd) === null;
+  } catch {
+    return false;
+  }
+}
+
 /** GET /api/worktrees?cwd= */
 export async function worktreesGet(cwd: string | null) {
   if (!cwd) return { status: 400, body: { error: "cwd is required" } };
+  // A removed worktree's folder is gone, so the existing-path check below
+  // would refuse it as outside the roots: answer the typed refusal instead,
+  // for a path the roots allow by name, so a new session leaves it (#1875).
+  if (!fs.existsSync(cwd) && isFilePathAllowed(cwd, await getAllowedFileRoots())) {
+    return { status: 400, body: cwdMissingBody(cwd) };
+  }
   const denied = await checkCwdAllowed(cwd);
   if (denied) return { status: denied.status, body: { error: denied.error } };
 
@@ -199,11 +220,13 @@ export async function worktreesGet(cwd: string | null) {
   let worktrees: Awaited<ReturnType<typeof listWorktrees>> = [];
   let currentWorktreePath: string | null = null;
   let isGit = true;
+  let removedWorktree = false;
   try {
-    worktrees = await listWorktrees(fs.existsSync(cwd) ? cwd : project.projectRoot);
+    worktrees = await listWorktrees(cwd);
     currentWorktreePath = findCurrentWorktreePath(worktrees, cwd);
   } catch {
     isGit = false;
+    removedWorktree = project.isWorktree && await isRemovedFrom(project.projectRoot, cwd);
   }
   for (const w of worktrees) allowFileRoot(w.path);
   return {
@@ -215,6 +238,7 @@ export async function worktreesGet(cwd: string | null) {
       isTopLevel: project.isTopLevel,
       currentWorktreePath,
       worktrees,
+      ...(removedWorktree ? { removedWorktree: true } : {}),
     },
   };
 }
@@ -365,7 +389,7 @@ async function listWithGit(cwd: string): Promise<FileListing | null> {
     const { stdout } = await execFileAsync(
       "git",
       ["-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-      { timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: projectGitEnvironment() },
+      { timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: readOnlyGitEnvironment() },
     );
     // --cached lists a path once per index stage, so a file in a merge conflict
     // would show two or three times.

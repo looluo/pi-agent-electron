@@ -8,6 +8,7 @@ import {
 import { readSubagentSettings, writeBuiltInSubagentsEnabled, writeDisabledBuiltInSubagent, writeSubagentMaxConcurrent } from "@/lib/subagent-settings";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { abortSubagent, getSubagentRun, steerSubagent } from "@/lib/rpc-manager";
+import { errorMessage, httpErrorStatus } from "@/lib/errors";
 
 type StatusBody = { status: number; body: Record<string, unknown> };
 
@@ -53,8 +54,7 @@ export async function subagentsAction(id: string, body: Record<string, unknown>)
     }
     return { status: 200, body: { ok: true, run: await getSubagentRun(id) } };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { status: message.includes("not running") ? 409 : 500, body: { error: message } };
+    return { status: httpErrorStatus(error), body: { error: errorMessage(error) } };
   }
 }
 

@@ -1,5 +1,5 @@
 import { stat } from "fs/promises";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { randomUUID } from "crypto";
@@ -18,6 +18,16 @@ import {
 import { orderSelectorModels, resolveVisibleModels, selectInitialModelScope } from "@/lib/model-scope";
 import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { cwdMissingBody } from "@/lib/missing-cwd";
+import { inferRemovedWorktree } from "@/lib/worktree";
+import {
+  projectSettingsPath,
+  shadowingProjectKeys,
+  writeDefaultPreferences,
+  type DefaultPreferencesEdit,
+} from "@/lib/default-preferences";
+import { isThinkingLevel } from "@/lib/thinking-levels";
+import { errorMessage } from "@/lib/errors";
 import { projectTrustReloadOptions } from "@/lib/project-trust";
 import { readModelsConfig, writeModelsConfig } from "@/lib/models-config-store";
 import { buildApiKeyProviderList, buildOAuthProviderList, LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
@@ -138,9 +148,69 @@ const EMPTY_MODELS: ModelsData = {
 };
 
 /** GET /api/models?cwd= */
-export async function modelsGet(requestedCwd: string | null, scope: "all" | null = null): Promise<StatusBody> {
-  const cwd = resolve(requestedCwd || process.cwd());
+export async function modelsGet(rawCwd: string | null, scope: "all" | null = null): Promise<StatusBody> {
+  const requestedCwd = resolve(rawCwd || process.cwd());
+  const scopeAll = scope === "all";
+  // A subagent run isolated in a worktree has that worktree removed when the run
+  // finishes, yet its session file still records the worktree as its cwd. Fall back
+  // to the main repo it branched from, so opening a finished subagent resolves the
+  // same models a non-isolated one would. The roots check below runs on the folder
+  // actually answered from, so the fallback reaches no project that was not allowed
+  // by name already. The list still says the asked folder is gone (`missingCwd`):
+  // a prompt there is refused all the same, so the composer warns before it (#1891).
+  const cwd = existsSync(requestedCwd)
+    ? requestedCwd
+    : inferRemovedWorktree(requestedCwd)?.projectRoot ?? requestedCwd;
+  const missingCwd = cwd === requestedCwd ? undefined : requestedCwd;
 
+  let cwdStat;
+  try {
+    cwdStat = await stat(cwd);
+  } catch {
+    return { status: 400, body: cwdMissingBody(cwd) };
+  }
+  if (!cwdStat.isDirectory()) {
+    return { status: 400, body: { error: `Not a directory: ${cwd}` } };
+  }
+  const allowedRoots = await getAllowedFileRoots();
+  if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+    return { status: 403, body: { error: "Access denied" } };
+  }
+
+  try {
+    const cacheKey = scopeAll ? `${cwd}#all` : cwd;
+    const data = await loadModelsWithCache(cacheKey, () => loadModels(cwd, scopeAll));
+    return { status: 200, body: (missingCwd ? { ...data, missingCwd } : data) as unknown as Record<string, unknown> };
+  } catch {
+    const data = withSafeModelLoadFailure(EMPTY_MODELS);
+    return { status: 200, body: (missingCwd ? { ...data, missingCwd } : data) as unknown as Record<string, unknown> };
+  }
+}
+
+/** PUT /api/models/default — save global default model and/or thinking level. */
+export async function modelsDefaultPut(rawBody: unknown): Promise<StatusBody> {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { status: 400, body: { error: "Invalid JSON body" } };
+  }
+  const body = rawBody as { cwd?: unknown; provider?: unknown; modelId?: unknown; thinkingLevel?: unknown };
+  const edit: DefaultPreferencesEdit = {};
+  if (body.provider !== undefined || body.modelId !== undefined) {
+    if (typeof body.provider !== "string" || !body.provider || typeof body.modelId !== "string" || !body.modelId) {
+      return { status: 400, body: { error: "Expected provider and modelId, or a valid thinkingLevel" } };
+    }
+    edit.model = { provider: body.provider, modelId: body.modelId };
+  }
+  if (body.thinkingLevel !== undefined) {
+    if (!isThinkingLevel(body.thinkingLevel)) {
+      return { status: 400, body: { error: "Expected provider and modelId, or a valid thinkingLevel" } };
+    }
+    edit.thinkingLevel = body.thinkingLevel;
+  }
+  if (!edit.model && !edit.thinkingLevel) {
+    return { status: 400, body: { error: "Expected provider and modelId, or a valid thinkingLevel" } };
+  }
+
+  const cwd = resolve(typeof body.cwd === "string" && body.cwd ? body.cwd : process.cwd());
   let cwdStat;
   try {
     cwdStat = await stat(cwd);
@@ -156,9 +226,50 @@ export async function modelsGet(requestedCwd: string | null, scope: "all" | null
   }
 
   try {
-    return { status: 200, body: await loadModelsWithCache(cwd, () => loadModels(cwd, scope === "all")) as unknown as Record<string, unknown> };
-  } catch {
-    return { status: 200, body: withSafeModelLoadFailure(EMPTY_MODELS) as unknown as Record<string, unknown> };
+    const agentDir = getAgentDir();
+    const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir,
+      resourceLoaderOptions: { extensionFactories: [llamaCppExtension] },
+      ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
+    });
+    const { settingsManager } = services;
+
+    const shadowed = shadowingProjectKeys(settingsManager, edit);
+    if (shadowed.length > 0) {
+      const settingsPath = projectSettingsPath(cwd);
+      return {
+        status: 409,
+        body: {
+          error: `${settingsPath} sets ${shadowed.join(", ")} for this project, so a global default would not apply here.`,
+          reason: "project-scope",
+          settingsPath,
+          keys: shadowed,
+        },
+      };
+    }
+
+    if (edit.model) {
+      const scope = await resolveVisibleModels(withDeferredProviderModels(services.modelRuntime), settingsManager.getEnabledModels());
+      const { provider, modelId } = edit.model;
+      if (!scope.visible.some((model) => model.provider === provider && model.id === modelId)) {
+        return { status: 404, body: { error: `Model not available: ${provider}/${modelId}` } };
+      }
+    }
+
+    await writeDefaultPreferences(settingsManager, edit);
+    invalidateModelsCache();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...(edit.model ? { defaultModel: edit.model } : {}),
+        ...(edit.thinkingLevel ? { defaultThinkingLevel: edit.thinkingLevel } : {}),
+      },
+    };
+  } catch (error) {
+    return { status: 500, body: { error: errorMessage(error) } };
   }
 }
 

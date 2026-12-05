@@ -15,7 +15,7 @@ import { dropAgentEvents, openAgentEvents } from "./services/agent-events";
 import { openFileWatch } from "./services/files";
 import { frameOf, terminalCreate, terminalKill, terminalResize, terminalSubscribe, terminalWrite } from "./services/terminal";
 import type { IpcUploadFile } from "./services/files-upload";
-import { filesManage, filesUpload, filesUploadCheck } from "./services/files-upload";
+import { filesManage, filesUpload, filesUploadCheck, filesWrite } from "./services/files-upload";
 import {
   cwdBrowse,
   cwdValidate,
@@ -126,6 +126,8 @@ export function registerIpcHandlers(): void {
   // ---- files: upload & manage (POST route port; GET goes through pifile://) ---
   ipcMain.handle("pi:files:manage", (_e, target: string, type: string, body: unknown) =>
     filesManage(target, type, body));
+  ipcMain.handle("pi:files:write", (_e, filePath: string, body: unknown) =>
+    filesWrite(filePath, body));
   ipcMain.handle("pi:files:upload-check", (_e, directory: string, paths: string[]) =>
     filesUploadCheck(directory, paths));
   ipcMain.handle("pi:files:upload", (e, directory: string, files: IpcUploadFile[], conflict: string | null) =>

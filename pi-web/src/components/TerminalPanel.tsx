@@ -10,14 +10,6 @@ import { subscribeFontPreferences } from "@/hooks/useFontPreferences";
 import { readFontWeight } from "@/lib/font-preferences";
 import { createTerminalWriter, createWorkspaceTerminal, killTerminal } from "@/lib/terminal-client";
 import { bridge } from "@/lib/pi-ipc";
-import {
-  applyTerminalModifiers,
-  NO_TERMINAL_MODIFIERS,
-  terminalExtraKeySequence,
-  type TerminalExtraKey,
-  type TerminalModifier,
-  type TerminalModifiers,
-} from "@/lib/terminal-extra-keys";
 import type { TerminalEvent } from "@/lib/terminal-manager";
 import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
 import type { TerminalTab } from "./terminal-tab-state";

@@ -1,6 +1,7 @@
 import { enLocale } from "./messages/en";
 import { zhCNLocale } from "./messages/zh-CN";
 import { zhTWLocale } from "./messages/zh-TW";
+import { koLocale } from "./messages/ko";
 import type { Locale, LocalePlugin } from "./types";
 
 const localePlugins = new Map<string, LocalePlugin>();
@@ -43,6 +44,7 @@ export function resolveBrowserLocale(languages: readonly string[]): Locale {
       || normalized === "zh-mo" || normalized.startsWith("zh-mo-")
       || normalized === "zh-hant" || normalized.startsWith("zh-hant-")) return "zh-TW";
     if (normalized.startsWith("zh-")) return "zh-CN";
+    if (normalized === "ko" || normalized.startsWith("ko-")) return "ko";
   }
   return "en";
 }
@@ -50,3 +52,4 @@ export function resolveBrowserLocale(languages: readonly string[]): Locale {
 registerLocale(enLocale);
 registerLocale(zhCNLocale);
 registerLocale(zhTWLocale);
+registerLocale(koLocale);

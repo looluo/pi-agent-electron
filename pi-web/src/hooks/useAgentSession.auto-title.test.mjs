@@ -110,7 +110,7 @@ test("generated titles refresh the sidebar without the manual naming status", ()
   assert.match(titleSource, /setRefreshKey\(\(key\) => key \+ 1\)/);
   assert.match(titleSource, /activeSessionIdRef\.current !== sessionId/);
   assert.match(titleSource, /name: title/);
-  assert.match(titleSource, /sessionName: title/);
+  assert.match(titleSource, /toolbarFeedRef\.current\?\.renameSession\(sessionId, title\)/);
   // Silent path: no autoNameStatus transitions on automatic generation.
   assert.doesNotMatch(titleSource, /setAutoNameStatus/);
   assert.match(appShellSource, /onTitleGenerated=\{handleTitleGenerated\}/);

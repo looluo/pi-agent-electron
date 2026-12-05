@@ -12,7 +12,7 @@ test("keeps maximize and restore immediately left of the file panel's own toggle
   const conversationHeaderStart = source.indexOf("{/* Top bar with sidebar toggle */}");
   const conversationHeaderEnd = source.indexOf("{/* Chat content */}", conversationHeaderStart);
   const fileHeaderStart = source.indexOf("{/* Right panel tab bar */}");
-  const fileHeaderEnd = source.indexOf("{/* Only the active viewer", fileHeaderStart);
+  const fileHeaderEnd = source.indexOf("{/* Keep up to 3 recent file viewers mounted", fileHeaderStart);
   assert.notEqual(conversationHeaderStart, -1);
   assert.notEqual(conversationHeaderEnd, -1);
   assert.notEqual(fileHeaderStart, -1);
@@ -53,9 +53,11 @@ test("maximized layout exits at destructive and responsive boundaries", () => {
   // conversation behind an empty maximized panel (.right-panel-maximized
   // beats .right-panel-closed in the cascade); regressed once in the v0.12.0
   // sync, keep this asserted.
-  assert.match(source, /if \(next\.length === 0 && terminalTabs\.length === 0 && agentTabs\.length === 0\) handleRightPanelClose\(\);/);
-  assert.match(source, /if \(!replacement && !remaining\.length && !fileTabs\.length && !agentTabs\.length\) handleRightPanelClose\(\);/);
-  assert.match(source, /if \(fileTabs\.length === 0 && terminalTabs\.length === 0 && remainingAgents\.length === 0\) handleRightPanelClose\(\);/);
+  assert.equal(
+    (source.match(/if \(!next\) handleRightPanelClose\(\);/g) ?? []).length,
+    3,
+    "file, terminal, and agent tab close paths must all exit through handleRightPanelClose()",
+  );
   assert.match(source, /if \(next\.open\) setRightPanelOpen\(true\);\s*else handleRightPanelClose\(\);/);
   assert.match(source, /if \(isMobile\) \{[\s\S]*?setRightPanelMaximized\(false\);[\s\S]*?\}/);
   assert.match(source, /const handleAttentionNeeded = useCallback[\s\S]*?setRightPanelMaximized\(false\);/);

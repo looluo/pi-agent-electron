@@ -270,7 +270,9 @@ test("a trust store still locked by another process counts as untrusted, with on
 });
 
 test("all project resource loaders and reloads enforce project trust", async () => {
-  const rpcSource = await readFile(new URL("./rpc-manager.ts", import.meta.url), "utf8");
+  // Sessions start in rpc-manager.ts; their wrapper reloads in agent-session-wrapper.ts.
+  const rpcSource = (await Promise.all(["./rpc-manager.ts", "./agent-session-wrapper.ts"]
+    .map((path) => readFile(new URL(path, import.meta.url), "utf8")))).join("\n");
   // Electron fork: the routes live in main-process services.
   const modelsSource = await readFile(new URL("../../../electron/main/services/models-auth.ts", import.meta.url), "utf8");
   const skillsSource = await readFile(new URL("./skills-service.ts", import.meta.url), "utf8");

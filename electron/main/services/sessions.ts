@@ -1,10 +1,18 @@
 import { existsSync, statSync } from "fs";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { SessionEntry } from "@/lib/types";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { errorMessage, httpErrorStatus } from "@/lib/errors";
 import { computeSessionRevision } from "@/lib/session-revision";
 import { toSummaryTree } from "@/lib/project-tree";
-import { getRpcSession, getRpcSessionInfos, startRpcSession } from "@/lib/rpc-manager";
+import {
+  getAwaitingInputRpcSessionIds,
+  getCompletionNotificationSuppressedRpcSessionIds,
+  getRpcSession,
+  getRpcSessionInfos,
+  getRunningRpcSessionIds,
+  startRpcSession,
+  withSubagentDisplayStatus,
+} from "@/lib/rpc-manager";
 import {
   buildSessionContext,
   getSessionListVersion,
@@ -28,7 +36,6 @@ import { searchSessionContents } from "@/lib/session-search";
 import { computeSessionStats } from "@/lib/session-stats";
 import { readSideRelation, sideOwnEntries } from "@/lib/side-session";
 import { generateSessionTitle } from "@/lib/session-title";
-import { getCompletionNotificationSuppressedRpcSessionIds, getRunningRpcSessionIds } from "@/lib/rpc-manager";
 import { readSubagentRun, readSubagentSessionResources } from "@/lib/subagents";
 import { readSessionToolSelection } from "@/lib/session-tool-selection";
 
@@ -46,14 +53,20 @@ export async function sessionsList(force: boolean, summary = false) {
   return guarded(async () => {
     // Summary listings serve header/stat metadata so the sidebar can paint
     // without waiting for every session transcript to be parsed (#928).
+    const persistedSessionsPromise = summary
+      ? listSessionSummaries()
+      : listAllSessions({ force });
+    // Capture before awaiting: mutations during the scan still require a later refresh.
+    const sessionListVersion = getSessionListVersion();
     const [persistedSessions, runtimeSessions] = await Promise.all([
-      summary ? listSessionSummaries() : listAllSessions({ force }),
+      persistedSessionsPromise,
       attachSessionProjectInfo(getRpcSessionInfos()),
     ]);
     return {
-      sessions: mergeSessionLists(persistedSessions, runtimeSessions),
-      sessionListVersion: getSessionListVersion(),
+      sessions: withSubagentDisplayStatus(mergeSessionLists(persistedSessions, runtimeSessions)),
+      sessionListVersion,
       runningSessionIds: getRunningRpcSessionIds(),
+      awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
     };
   });
@@ -117,12 +130,12 @@ export async function sessionsGet(
   const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
   // pi's notices.* (#1265): cache, cost and provider notices on the messages they follow.
   const transcriptNotices = readSessionTranscriptNotices({
-    entries: entries as unknown as SessionEntry[],
+    entries: entries,
     cwd: sm.getHeader()?.cwd ?? "",
     leafId,
     models: liveRpc?.inner.modelRuntime,
   });
-  const context = attachTranscriptNotices(buildSessionContext(entries as never, leafId, {
+  const context = attachTranscriptNotices(buildSessionContext(entries, leafId, {
     deferThinking: options.deferThinking,
     deferToolResultImages: options.deferMedia,
     tail,
@@ -136,12 +149,12 @@ export async function sessionsGet(
     latestEntryId: typeof latestEntry?.id === "string" ? latestEntry.id : null,
     leafId: leafId ?? null,
   });
-  const ownEntries = sideOwnEntries(entries) as typeof entries;
+  const ownEntries = sideOwnEntries(entries);
   const totalActiveMs = computeSessionTotalActiveMs(ownEntries);
   // Cumulative usage over ALL entries, including history compacted away —
   // the same aggregation the SDK's getSessionStats() uses. Lets the client
   // keep monotonic token/cost counters across compaction and page reloads.
-  const stats = computeSessionStats(ownEntries as never);
+  const stats = computeSessionStats(ownEntries);
   const sessionName = sm.getSessionName();
   const firstUserEntry = entries.find((entry) => entry.type === "message" && entry.message.role === "user");
   const firstUserMessage = firstUserEntry?.type === "message" ? firstUserEntry.message : undefined;
@@ -153,11 +166,11 @@ export async function sessionsGet(
     ? await resolveSessionIdByPath(header.parentSession)
     : undefined;
   const subagent = header
-    ? readSubagentRun(entries as never, header.id, filePath)
+    ? readSubagentRun(entries, header.id, filePath)
     : null;
-  const side = !subagent && header ? readSideRelation(entries as never) : null;
-  const toolNames = readSubagentSessionResources(entries as never)?.tools
-    ?? readSessionToolSelection(entries as never);
+  const side = !subagent && header ? readSideRelation(entries) : null;
+  const toolNames = readSubagentSessionResources(entries)?.tools
+    ?? readSessionToolSelection(entries);
   const info = header ? (await attachSessionProjectInfo([{
     path: filePath,
     id: header.id,
@@ -224,14 +237,14 @@ export async function sessionsContext(
   // Without a leaf, pi's own, as the full read walks from: the reply names it.
   const branchLeafId = options.leafId ?? sm.getLeafId();
   const transcriptNotices = readSessionTranscriptNotices({
-    entries: entries as unknown as SessionEntry[],
+    entries: entries,
     cwd: sm.getHeader()?.cwd ?? "",
     leafId: branchLeafId,
     models: liveRpc?.inner.modelRuntime,
   });
   // `before` is the oldest entry already on the client; fetch its ancestors
   // only (excludeLeaf) so prepending the page does not duplicate `before`.
-  const context = attachTranscriptNotices(buildSessionContext(entries as never, before ?? branchLeafId, {
+  const context = attachTranscriptNotices(buildSessionContext(entries, before ?? branchLeafId, {
     deferThinking: options.deferThinking,
     deferToolResultImages: options.deferMedia,
     tail,
@@ -289,31 +302,35 @@ export async function sessionsDeleteBatch(ids: unknown): Promise<{ status: numbe
  *  titled through the same generation path as the manual button, while a
  *  session the user (or an earlier auto run) already named is left untouched. */
 export async function sessionsAutoName(id: string, options: { skipIfNamed?: boolean } = {}) {
-  const filePath = await resolveSessionPath(id);
-  if (!filePath) return { notFound: true as const };
+  try {
+    const filePath = await resolveSessionPath(id);
+    if (!filePath) return { notFound: true as const };
 
-  const existing = getRpcSession(id);
-  if (options.skipIfNamed) {
-    const currentName = existing?.isAlive()
-      ? existing.inner.sessionManager.getSessionName()
-      : SessionManager.open(filePath).getSessionName();
-    if (currentName) return { skipped: true as const, title: currentName };
+    const existing = getRpcSession(id);
+    if (options.skipIfNamed) {
+      const currentName = existing?.isAlive()
+        ? existing.inner.sessionManager.getSessionName()
+        : SessionManager.open(filePath).getSessionName();
+      if (currentName) return { skipped: true as const, title: currentName };
+    }
+
+    const { session } = existing?.isAlive()
+      ? { session: existing }
+      : await startRpcSession(id, filePath, undefined);
+
+    await session.waitUntilReady?.();
+    const result = await generateSessionTitle(session.inner as unknown as AgentSession);
+
+    if (!session.isAlive()) {
+      return { conflict: true as const, error: "The session was closed while its title was being generated. Please try again." };
+    }
+
+    session.inner.setSessionName(result.title);
+    invalidateSessionListCache();
+    return { title: result.title, usage: result.usage ?? null };
+  } catch (error) {
+    return { error: errorMessage(error), status: httpErrorStatus(error) };
   }
-
-  const { session } = existing?.isAlive()
-    ? { session: existing }
-    : await startRpcSession(id, filePath, undefined);
-
-  await session.waitUntilReady?.();
-  const result = await generateSessionTitle(session.inner as unknown as AgentSession);
-
-  if (!session.isAlive()) {
-    return { conflict: true as const, error: "The session was closed while its title was being generated. Please try again." };
-  }
-
-  session.inner.setSessionName(result.title);
-  invalidateSessionListCache();
-  return { title: result.title, usage: result.usage ?? null };
 }
 
 /** Port of app/api/sessions/[id]/entries/[entryId]/thinking (GET). */

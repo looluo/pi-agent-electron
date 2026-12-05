@@ -4,11 +4,21 @@ import { readFile } from "fs/promises";
 import { tmpdir } from "node:os";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { allowFileRoot } from "@/lib/file-access";
-import { getCompletionNotificationSuppressedRpcSessionIds, getRpcSession, getRunningRpcSessionIds, setRpcSessionTools, startRpcSession, type AgentSessionWrapper } from "@/lib/rpc-manager";
-import { hasUnsettledSubagentRun } from "@/lib/subagent-runtime";
+import {
+  getAwaitingInputRpcSessionIds,
+  getCompletionNotificationSuppressedRpcSessionIds,
+  getRpcSession,
+  getRunningRpcSessionIds,
+  setRpcSessionTools,
+  startRpcSession,
+  type AgentSessionWrapper,
+} from "@/lib/rpc-manager";
+import { getSessionIdsWithUnsettledSubagentRuns, hasUnsettledSubagentRun } from "@/lib/subagent-runtime";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
 import { getSessionListVersion, invalidateSessionListCache, resolveSessionPath } from "@/lib/session-reader";
 import { EXTENSION_REPORTED_CODE } from "@/lib/wire-codes";
+import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
+import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import {
   MAX_INLINE_BASH_OUTPUT_BYTES,
@@ -21,7 +31,7 @@ import { isBashOutputPathReferencedBySession } from "@/lib/session-file-referenc
 function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
   if (value === undefined) return undefined;
   if (isThinkingLevel(value)) return value;
-  throw new Error(`Invalid thinking level: ${String(value)}`);
+  throw refusal(`Invalid thinking level: ${String(value)}`, 400);
 }
 
 export type AgentNewInput = {
@@ -34,7 +44,16 @@ export type AgentNewInput = {
   [key: string]: unknown;
 };
 
-export type IpcFailure = { ok: false; error: string; code?: string; accepted?: boolean; notFound?: boolean };
+export type IpcFailure = {
+  ok: false;
+  error: string;
+  code?: string;
+  accepted?: boolean;
+  notFound?: boolean;
+  status?: number;
+  reason?: string;
+  cwd?: string;
+};
 export type IpcSuccess<T> = { ok: true; data: T };
 export type IpcResult<T> = IpcSuccess<T> | IpcFailure;
 
@@ -52,23 +71,26 @@ export async function agentNew(body: AgentNewInput): Promise<IpcResult<{
     return {
       ok: false,
       error: "cwd is required",
+      status: 400,
       ...(commandType === "prompt" ? { code: "prompt_rejected", accepted: false } : {}),
     };
   }
   if (!existsSync(cwd)) {
     return {
       ok: false,
-      error: `Directory does not exist: ${cwd}`,
+      ...cwdMissingBody(cwd),
+      status: 400,
       ...(commandType === "prompt" ? { code: "prompt_rejected", accepted: false } : {}),
     };
   }
 
+  let promptAccepted = false;
   try {
     const { provider, modelId, toolNames, thinkingLevel, ...promptCommand } = command as {
       provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; type?: string; [key: string]: unknown;
     };
     if ((provider && !modelId) || (!provider && modelId)) {
-      throw new Error("provider and modelId must be provided together");
+      throw refusal("provider and modelId must be provided together", 400);
     }
     const explicitThinkingLevel = parseThinkingLevel(thinkingLevel);
 
@@ -101,20 +123,8 @@ export async function agentNew(body: AgentNewInput): Promise<IpcResult<{
       };
     }
 
-    let result: unknown = null;
-    let promptAccepted = false;
-    try {
-      result = await session.send(promptCommand);
-      promptAccepted = promptCommand.type === "prompt";
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-        ...(commandType === "prompt" && !promptAccepted
-          ? { code: "prompt_rejected", accepted: false }
-          : {}),
-      };
-    }
+    const result = await session.send(promptCommand);
+    promptAccepted = promptCommand.type === "prompt";
 
     return {
       ok: true,
@@ -128,8 +138,11 @@ export async function agentNew(body: AgentNewInput): Promise<IpcResult<{
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
-      ...(commandType === "prompt" ? { code: "prompt_rejected", accepted: false } : {}),
+      error: errorMessage(error),
+      status: httpErrorStatus(error),
+      ...(commandType === "prompt" && !promptAccepted
+        ? { code: "prompt_rejected", accepted: false }
+        : {}),
     };
   }
 }
@@ -140,77 +153,91 @@ export async function agentCommand(
   command: Record<string, unknown>,
 ): Promise<IpcResult<unknown>> {
   const commandType = typeof command.type === "string" ? command.type : undefined;
+  let promptAccepted = false;
 
-  const existing = getRpcSession(sessionId);
+  try {
+    const requestedToolNames = command.toolNames;
+    if (
+      requestedToolNames !== undefined
+      && (!Array.isArray(requestedToolNames) || requestedToolNames.some((name) => typeof name !== "string"))
+    ) {
+      throw refusal("toolNames must be an array of strings", 400);
+    }
+    const toolNames = requestedToolNames as string[] | undefined;
 
-  // set_tools goes through setRpcSessionTools instead of the wrapper switch:
-  // crossing the chat-only boundary recreates the session (upstream a5738cf
-  // intercepts the same command before the live fast path).
-  if (commandType === "set_tools") {
-    const filePath = existing?.sessionFile || await resolveSessionPath(sessionId) || undefined;
-    if (!existing?.isAlive() && !filePath) {
+    const existing = getRpcSession(sessionId);
+
+    // set_tools goes through setRpcSessionTools instead of the wrapper switch:
+    // crossing the chat-only boundary recreates the session (upstream a5738cf
+    // intercepts the same command before the live fast path).
+    if (commandType === "set_tools") {
+      const filePath = existing?.sessionFile || await resolveSessionPath(sessionId) || undefined;
+      if (!existing?.isAlive() && !filePath) {
+        return {
+          ok: false,
+          error: "Session not found",
+          notFound: true,
+          status: 404,
+        };
+      }
+      const changed = await setRpcSessionTools(sessionId, filePath, toolNames);
+      return { ok: true, data: { sessionId: changed.sessionId, recreated: changed.recreated } };
+    }
+
+    if (existing?.isAlive()) {
+      const result = await existing.send(command);
+      promptAccepted = commandType === "prompt";
+      return { ok: true, data: result };
+    }
+
+    const filePath = await resolveSessionPath(sessionId);
+    if (!filePath) {
       return {
         ok: false,
         error: "Session not found",
         notFound: true,
-      };
-    }
-    try {
-      const changed = await setRpcSessionTools(sessionId, filePath, command.toolNames);
-      return { ok: true, data: { sessionId: changed.sessionId, recreated: changed.recreated } };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  }
-
-  if (existing?.isAlive()) {
-    try {
-      const result = await existing.send(command);
-      return { ok: true, data: result };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-        ...((error as { code?: unknown } | null)?.code === EXTENSION_REPORTED_CODE ? { code: EXTENSION_REPORTED_CODE } : {}),
+        status: 404,
         ...(commandType === "prompt" ? { code: "prompt_rejected", accepted: false } : {}),
       };
     }
-  }
 
-  const filePath = await resolveSessionPath(sessionId);
-  if (!filePath) {
-    return {
-      ok: false,
-      error: "Session not found",
-      notFound: true,
-      ...(commandType === "prompt" ? { code: "prompt_rejected", accepted: false } : {}),
-    };
-  }
-
-  try {
-    const { session } = await startRpcSession(sessionId, filePath, undefined);
+    const { session } = await startRpcSession(sessionId, filePath, undefined, {
+      ...(toolNames !== undefined ? { toolNames } : {}),
+    });
     const result = await session.send(command);
+    promptAccepted = commandType === "prompt";
     return { ok: true, data: result };
   } catch (error) {
+    const missingCwd = missingCwdFromBody(error);
+    const status = httpErrorStatus(error);
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
+      status,
+      ...(status === 404 ? { notFound: true } : {}),
+      ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
       ...((error as { code?: unknown } | null)?.code === EXTENSION_REPORTED_CODE ? { code: EXTENSION_REPORTED_CODE } : {}),
-      ...(commandType === "prompt" ? { code: "prompt_rejected", accepted: false } : {}),
+      ...(commandType === "prompt" && !promptAccepted
+        ? { code: "prompt_rejected", accepted: false }
+        : {}),
     };
   }
 }
 
 /** Port of app/api/agent/[id] (GET) — running + state snapshot. */
-export async function agentState(sessionId: string): Promise<{ running: boolean; state?: unknown }> {
-  const session: AgentSessionWrapper | undefined = getRpcSession(sessionId);
-  if (!session || !session.isAlive()) {
-    // Parity with the route: a known-but-idle file reports running:false only
-    // after resolving; unknown sessions also report running:false.
-    return { running: false };
+export async function agentState(sessionId: string): Promise<{ running: boolean; state?: unknown; error?: string; status?: number }> {
+  try {
+    const session: AgentSessionWrapper | undefined = getRpcSession(sessionId);
+    if (!session || !session.isAlive()) {
+      // Parity with the route: a known-but-idle file reports running:false only
+      // after resolving; unknown sessions also report running:false.
+      return { running: false };
+    }
+    const state = await session.send({ type: "get_state" });
+    return { running: true, state };
+  } catch (error) {
+    return { running: false, error: errorMessage(error), status: httpErrorStatus(error) };
   }
-  const state = await session.send({ type: "get_state" });
-  return { running: true, state };
 }
 
 /** Port of app/api/agent/[id]/lease (POST) — renew selected-session leases.
@@ -233,11 +260,21 @@ export function agentLease(sessionId: string): { running: boolean; awaitingInput
 }
 
 /** Port of app/api/agent/running (GET). */
-export function agentRunningIds(): { sessionListVersion: number; runningSessionIds: string[]; completionNotificationSuppressedSessionIds?: string[]; sessionUiStateRevision: number | null; serverNow: number } {
+export function agentRunningIds(): {
+  sessionListVersion: number;
+  runningSessionIds: string[];
+  awaitingInputSessionIds: string[];
+  completionNotificationSuppressedSessionIds: string[];
+  subagentsActiveSessionIds: string[];
+  sessionUiStateRevision: number | null;
+  serverNow: number;
+} {
   return {
     sessionListVersion: getSessionListVersion(),
     runningSessionIds: getRunningRpcSessionIds(),
+    awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
     completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
+    subagentsActiveSessionIds: getSessionIdsWithUnsettledSubagentRuns(),
     // sessionUiStateRevision (null when unreadable) tells the sidebar its pins and
     // archive changed elsewhere; it costs one stat while the file is unchanged.
     sessionUiStateRevision: getSessionUiStateRevision(),

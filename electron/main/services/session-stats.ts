@@ -11,7 +11,6 @@ import { computeSessionStats, type SessionUsageSummary } from "@/lib/session-sta
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { sideOwnEntries } from "@/lib/side-session";
 import { SESSION_ID_PATTERN } from "@/lib/session-ui-state-shared";
-import type { SessionEntry } from "@/lib/types";
 
 const MAX_SESSION_STATS_IDS = 200;
 
@@ -43,13 +42,13 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
   if (cached && cached.entryCount === entries.length && cached.lastEntryId === lastEntryId && cached.leafId === leafId) return cached.summary;
 
   const ownEntries = sideOwnEntries(entries);
-  const stats = computeSessionStats(ownEntries as unknown as SessionEntry[]);
+  const stats = computeSessionStats(ownEntries);
   const summary: SessionUsageSummary = {
     tokens: stats.tokens,
     cost: stats.cost,
     toolCalls: stats.toolCalls,
     totalActiveMs: computeSessionTotalActiveMs(ownEntries as typeof entries),
-    ...getSessionSettings(entries as unknown as SessionEntry[], leafId),
+    ...getSessionSettings(entries, leafId),
   };
   summaries.set(sm, { entryCount: entries.length, lastEntryId, leafId, summary });
   return summary;

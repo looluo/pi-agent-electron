@@ -17,7 +17,12 @@ export function installIpcBridgeAdapter() {
   };
   const agent = {
     // GET /api/agent/[id] — the slimmed status read (#1302).
-    agentState: (sessionId) => call(`/api/agent/${encodeURIComponent(sessionId)}`),
+    agentState: async (sessionId) => {
+      const response = await globalThis.fetch(`/api/agent/${encodeURIComponent(sessionId)}?systemPrompt=0`);
+      const body = await response.json().catch(() => null);
+      if (!response.ok) return { running: false, status: response.status, error: body?.error ?? `HTTP ${response.status}` };
+      return body;
+    },
     // POST /api/agent/[id]/lease — the lease reply body, unwrapped.
     agentLease: (sessionId) => call(`/api/agent/${encodeURIComponent(sessionId)}/lease`, { method: "POST" }),
     // POST /api/agent/[id] — commands; the mock answers {success, data}.
@@ -43,15 +48,45 @@ export function installIpcBridgeAdapter() {
       return call(`/api/agent/new${query}`);
     },
     // GET /api/models
-    models: async () => {
-      const response = await globalThis.fetch("/api/models");
+    models: async (cwd, scope) => {
+      const params = new URLSearchParams();
+      if (scope === "all") params.set("scope", "all");
+      if (cwd) params.set("cwd", cwd);
+      const query = params.toString();
+      const response = await globalThis.fetch(`/api/models${query ? `?${query}` : ""}`);
       return { status: response.status, body: await response.json().catch(() => null) };
     },
-    sessionsGet: (sessionId, options = {}) => {
+    modelsDefaultPut: async (body) => {
+      const response = await globalThis.fetch("/api/models/default", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json().catch(() => null) };
+    },
+    webPluginsList: async (sessionId, cwd) => {
+      const params = new URLSearchParams();
+      if (sessionId) params.set("session", sessionId);
+      if (cwd) params.set("cwd", cwd);
+      const query = params.toString();
+      const response = await globalThis.fetch(`/api/web-plugins${query ? `?${query}` : ""}`);
+      const body = await response.json().catch(() => null);
+      return { status: response.status, body: body && Array.isArray(body.cards) ? body : { cards: [] } };
+    },
+    sessionsGet: async (sessionId, options = {}) => {
       const params = new URLSearchParams({ format: "summary" });
       if (options.force) params.set("force", "1");
       if (options.tail) params.set("tail", String(options.tail));
-      return call(`/api/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`);
+      const response = await globalThis.fetch(`/api/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`);
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        return {
+          ...(response.status === 404 ? { notFound: true } : {}),
+          status: response.status,
+          error: body?.error ?? `HTTP ${response.status}`,
+        };
+      }
+      return body;
     },
     // GET /api/sessions/[id]/context — pagination options ride the query.
     sessionsContext: (sessionId, options = {}) => {
