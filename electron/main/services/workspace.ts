@@ -16,10 +16,11 @@ import {
 } from "@/lib/file-access";
 import { readProjectMcpServers } from "@/lib/mcp-config-read";
 import { projectIdentityKey } from "@/lib/project-identity";
-import { resolveProject, addWorktree, findCurrentWorktreePath, listWorktrees, removeWorktree } from "@/lib/worktree";
+import { resolveProject, addWorktree, findCurrentWorktreePath, isWorktreeRoot, listWorktrees, removeWorktree } from "@/lib/worktree";
 import {
   getBrowseStartDirectory,
   getParentDirectory,
+  isHomeRelative,
   listDirectories,
   listWindowsDrives,
   resolveDirectory,
@@ -34,6 +35,7 @@ import { errorMessage } from "@/lib/errors";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { buildEntriesFromFiles, filterFileEntries, type FileIndexEntry } from "@/lib/file-fuzzy";
+import { listAtPath } from "@/lib/path-listing";
 
 /**
  * Ports of app/api/{cwd/validate, cwd/browse, default-cwd, home,
@@ -44,7 +46,7 @@ const execFileAsync = promisify(execFile);
 
 function normalizeCwd(cwd: string): string {
   if (cwd === "~") return homedir();
-  if (cwd.startsWith("~/")) return resolve(homedir(), cwd.slice(2));
+  if (isHomeRelative(cwd)) return resolve(homedir(), cwd.slice(2));
   return isAbsolute(cwd) ? cwd : resolve(cwd);
 }
 
@@ -195,6 +197,18 @@ async function checkCwdAllowed(cwd: string): Promise<{ error: string; status: nu
   return null;
 }
 
+/**
+ * Worktree mutations belong to a repository or worktree root, not a
+ * subdirectory inside a repository: otherwise a subdirectory workspace could
+ * create (and auto-allow) or delete worktrees of its enclosing repository.
+ */
+async function checkWorktreeRootAllowed(cwd: string): Promise<{ error: string; status: number } | null> {
+  if (await isWorktreeRoot(cwd) === false) {
+    return { error: "Worktrees can only be managed from a repository or worktree root", status: 403 };
+  }
+  return null;
+}
+
 /** True when `repoRoot`'s worktree list answers and `cwd` is none of its checkouts. */
 async function isRemovedFrom(repoRoot: string, cwd: string): Promise<boolean> {
   try {
@@ -228,7 +242,12 @@ export async function worktreesGet(cwd: string | null) {
     isGit = false;
     removedWorktree = project.isWorktree && await isRemovedFrom(project.projectRoot, cwd);
   }
-  for (const w of worktrees) allowFileRoot(w.path);
+  if (project.isTopLevel && currentWorktreePath !== null) {
+    for (const w of worktrees) allowFileRoot(w.path);
+  } else {
+    worktrees = [];
+    currentWorktreePath = null;
+  }
   return {
     status: 200,
     body: {
@@ -252,6 +271,8 @@ export async function worktreesPost(body: { cwd?: string; branch?: string }) {
   if (!fs.existsSync(body.cwd)) {
     return { status: 400, body: { error: `Directory does not exist: ${body.cwd}` } };
   }
+  const rootDenied = await checkWorktreeRootAllowed(body.cwd);
+  if (rootDenied) return { status: rootDenied.status, body: { error: rootDenied.error } };
   try {
     const result = await addWorktree(body.cwd, body.branch);
     return { status: 200, body: result as unknown as Record<string, unknown> };
@@ -266,6 +287,8 @@ export async function worktreesDelete(body: { cwd?: string; path?: string; force
   if (!body.path || typeof body.path !== "string") return { status: 400, body: { error: "path is required" } };
   const denied = await checkCwdAllowed(body.cwd);
   if (denied) return { status: denied.status, body: { error: denied.error } };
+  const rootDenied = await checkWorktreeRootAllowed(body.cwd);
+  if (rootDenied) return { status: rootDenied.status, body: { error: rootDenied.error } };
   try {
     await removeWorktree(body.cwd, body.path, body.force === true);
     return { status: 200, body: { success: true } };
@@ -484,4 +507,33 @@ export async function fileIndex(cwd: string | null, query: string | null): Promi
       truncated: hardTruncated || files.length > MAX_FILES,
     },
   };
+}
+
+/** Mid-typing prefixes name no directory yet; without entries that is not an error. */
+const UNLISTABLE_CODE = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"]);
+
+/** GET /api/file-index/browse?cwd=&path= */
+export async function fileIndexBrowse(
+  cwd: string | null,
+  rawPath: string | null,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const trimmedCwd = cwd ?? "";
+  if (!trimmedCwd || (!trimmedCwd.startsWith("/") && !isWindowsAbsolutePath(trimmedCwd))) {
+    return { status: 400, body: { error: "cwd must be an absolute path" } };
+  }
+  const raw = rawPath ?? "";
+  if (!raw) {
+    return { status: 400, body: { error: "path is required" } };
+  }
+  if (raw.length > MAX_QUERY_LENGTH) {
+    return { status: 400, body: { error: "path is too long" } };
+  }
+
+  try {
+    return { status: 200, body: await listAtPath(trimmedCwd, raw) as unknown as Record<string, unknown> };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (UNLISTABLE_CODE.has(code)) return { status: 200, body: { entries: [], truncated: false } };
+    return { status: 500, body: { error: String(error) } };
+  }
 }

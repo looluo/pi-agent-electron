@@ -29,7 +29,7 @@ import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
 import { AgentMiniStrip } from "./AgentMiniStrip";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { TerminalPanel } from "./TerminalPanel";
-import { newTerminalTab, restoreTerminalTabs, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
+import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
@@ -87,7 +87,7 @@ import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
-import { createSideChat, deleteSideChat } from "@/lib/side-chat-client";
+import { createSideChat, deleteFamilyMember } from "@/lib/side-chat-client";
 import { sideChatHit } from "@/lib/session-search-hit";
 import { loadAgentStripLocked, saveAgentStripLocked } from "@/lib/agent-strip-lock";
 import { claimDoneChime } from "@/lib/done-chime";
@@ -629,7 +629,7 @@ export function AppShell() {
     ...fileTabs,
     ...terminalTabs.map((tab) => ({
       id: tab.id,
-      label: getFileName(tab.cwd) || tab.cwd,
+      label: terminalTabLabel(tab, getFileName(tab.cwd) || tab.cwd),
       filePath: tab.cwd,
       kind: "terminal" as const,
       closing: Boolean(tab.closing),
@@ -678,7 +678,7 @@ export function AppShell() {
     if (!terminalsRestored) return;
     try {
       window.sessionStorage.setItem(TERMINAL_TABS_KEY, JSON.stringify({
-        tabs: terminalTabs.map(({ id, cwd }) => ({ id, cwd })),
+        tabs: terminalTabs.map(({ id, cwd, n }) => ({ id, cwd, n })),
         activeId: activeFileTabId,
         open: rightPanelOpen,
       }));
@@ -1425,6 +1425,14 @@ export function AppShell() {
     if (isMobile) setSidebarOpen(false);
   }, [terminalTabs, isMobile]);
 
+  // A terminal's + button: another shell in the same folder, in a tab of its own.
+  const handleNewTerminal = useCallback((cwd: string) => {
+    const tab = newTerminalTab(cwd);
+    // Numbered from the tabs as the update finds them, so two quick clicks get different numbers.
+    setTerminalTabs((tabs) => [...tabs, { ...tab, n: nextTerminalNumber(tabs, cwd) }]);
+    setActiveFileTabId(tab.id);
+  }, []);
+
   // Subagent work opens in a right-panel tab instead of hijacking the main chat.
   const handleOpenSubagentTab = useCallback((sessionId: string, label: string, side?: boolean) => {
     setAgentTabs((prev) => prev.some((tab) => tab.sessionId === sessionId)
@@ -1509,7 +1517,7 @@ export function AppShell() {
   }, [runningSideTabs]);
 
   const handleTerminalClosed = (tab: TerminalTab) => {
-    const replacement = tab.closing === "restart" ? newTerminalTab(tab.cwd) : null;
+    const replacement = tab.closing === "restart" ? newTerminalTab(tab.cwd, tab.n) : null;
     const next = panelTabAfterClosing(panelStripIds, [tab.id], replacement?.id);
     setTerminalTabs((tabs) => tabs.flatMap((item) => item.id !== tab.id ? [item] : replacement ? [replacement] : []));
     setActiveFileTabId((current) => current !== tab.id ? current : next);
@@ -1585,11 +1593,12 @@ export function AppShell() {
     handleCloseFileTab(`agent:${sessionId}`);
   }, [handleSessionDeleted, handleCloseFileTab]);
 
-  // The Agents switcher's Delete on a side chat: its tab goes with it, and the
-  // main chat showing it goes back to the parent, as the Main agent row does
-  // (`handleSessionDeleted` would leave the family for a fresh composer).
-  const handleDeleteSideChat = useCallback(async (sessionId: string, root: SessionInfo): Promise<string | null> => {
-    const result = await deleteSideChat(sessionId);
+  // The Agents switcher's Delete on a side chat or a settled subagent: its tab
+  // goes with it, and the main chat showing it goes back to the parent, as the
+  // Main agent row does (`handleSessionDeleted` would leave the family for a
+  // fresh composer).
+  const handleDeleteFamilyMember = useCallback(async (sessionId: string, root: SessionInfo): Promise<string | null> => {
+    const result = await deleteFamilyMember(sessionId);
     if (result) return result.error;
     clearDraft(sessionId);
     handleCloseFileTab(`agent:${sessionId}`);
@@ -2657,7 +2666,7 @@ export function AppShell() {
                   openSubagentTabIds={openSubagentTabIds}
                   onToggleSubagentTab={handleToggleSubagentTab}
                   onNewSideChat={() => handleNewSideChat(activeSessionFamily.root.id)}
-                  onDeleteSideChat={(sessionId) => handleDeleteSideChat(sessionId, activeSessionFamily.root)}
+                  onDeleteSession={(sessionId) => handleDeleteFamilyMember(sessionId, activeSessionFamily.root)}
                 />
               )}
               {activeTopPanel === "system" && (
@@ -3119,6 +3128,7 @@ export function AppShell() {
               <TerminalPanel
                 tab={tab}
                 active={rightPanelOpen && tab.id === activeFileTabId}
+                onNew={() => handleNewTerminal(tab.cwd)}
                 onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: "restart" } : item))}
                 onClosed={() => handleTerminalClosed(tab)}
                 onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: undefined } : item))}

@@ -28,8 +28,8 @@ export async function createSideChat(
   };
 }
 
-/** Delete one side chat. Answers the failure to show, or null. */
-export async function deleteSideChat(sessionId: string): Promise<{ error: string } | null> {
+/** Delete one side chat or subagent session. Answers the failure to show, or null. */
+export async function deleteFamilyMember(sessionId: string): Promise<{ error: string } | null> {
   // Fork transport: the DELETE /api/sessions/[id] route is the pi:sessions:delete IPC.
   // Success answers { ok: true }; a gone session answers { notFound: true }; the
   // IPC guard turns a thrown refusal into { error } — none of those is success.

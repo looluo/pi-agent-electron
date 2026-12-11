@@ -21,6 +21,7 @@ import {
   cwdValidate,
   defaultCwd,
   fileIndex,
+  fileIndexBrowse,
   gitDiff,
   gitStatus,
   home,
@@ -230,6 +231,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle("pi:git:status", (_e, cwd: string | null) => gitStatus(cwd));
   ipcMain.handle("pi:git:diff", (_e, cwd: string | null, path: string | null) => gitDiff(cwd, path));
   ipcMain.handle("pi:file-index", (_e, cwd: string | null, q: string | null) => fileIndex(cwd, q));
+  ipcMain.handle("pi:file-index:browse", (_e, cwd: string | null, path: string | null) => fileIndexBrowse(cwd, path));
 
   // ---- subagents (upstream /api/subagents/** via typed IPC) ---------------------
   ipcMain.handle("pi:subagents:run", (_e, id: string) => subagentsGetRun(id));

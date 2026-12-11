@@ -134,6 +134,7 @@ const api: PiBridge = {
   gitStatus: (cwd: string | null) => ipcRenderer.invoke("pi:git:status", cwd),
   gitDiff: (cwd: string | null, path: string | null) => ipcRenderer.invoke("pi:git:diff", cwd, path),
   fileIndex: (cwd: string | null, q?: string | null) => ipcRenderer.invoke("pi:file-index", cwd, q),
+  fileIndexBrowse: (cwd: string | null, path: string | null) => ipcRenderer.invoke("pi:file-index:browse", cwd, path),
 
   // models & auth
   models: (cwd: string | null, scope?: "all") => ipcRenderer.invoke("pi:models", cwd, scope),
@@ -171,9 +172,10 @@ const api: PiBridge = {
   skillsList: (cwd: string | null) => ipcRenderer.invoke("pi:skills:list", cwd),
   skillsContent: (cwd: string, filePath: string, document?: string | null) =>
     ipcRenderer.invoke("pi:skills:content", cwd, filePath, document),
-  skillsToggle: (filePath: string, disable: boolean) => ipcRenderer.invoke("pi:skills:toggle", filePath, disable),
-  skillsBulkToggle: (filePaths: string[], disable: boolean) =>
-    ipcRenderer.invoke("pi:skills:bulk-toggle", filePaths, disable),
+  skillsToggle: (cwd: string | null, filePath: string, disable: boolean) =>
+    ipcRenderer.invoke("pi:skills:toggle", cwd, filePath, disable),
+  skillsBulkToggle: (cwd: string | null, filePaths: string[], disable: boolean) =>
+    ipcRenderer.invoke("pi:skills:bulk-toggle", cwd, filePaths, disable),
   skillsCheck: (body: unknown) => ipcRenderer.invoke("pi:skills:check", body),
   skillsInstall: (body: unknown) => ipcRenderer.invoke("pi:skills:install", body),
   skillsSearch: (query: string, limit?: unknown) => ipcRenderer.invoke("pi:skills:search", query, limit),

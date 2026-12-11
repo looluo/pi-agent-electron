@@ -29,7 +29,11 @@ import {
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage } from "@/lib/errors";
 import { projectTrustReloadOptions } from "@/lib/project-trust";
-import { readModelsConfig, writeModelsConfig } from "@/lib/models-config-store";
+import { ModelsConfigReadError, readModelsConfig, writeModelsConfig } from "@/lib/models-config-store";
+import { ContextWindowError, normalizeContextWindowOverrides } from "@/lib/model-context";
+import { checkProviderEntries, ProviderEntryError } from "@/lib/model-provider-check";
+import { checkImageMaxBytes, ImageMaxBytesError } from "@/lib/model-image-limits";
+import { checkSamplingParams, SamplingParamsError } from "@/lib/model-sampling-params";
 import { buildApiKeyProviderList, buildOAuthProviderList, LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
 import { refreshModelCatalogs } from "@/lib/model-catalog-refresh";
 import { collectProviderListingInputs } from "@/lib/provider-listing-runtime";
@@ -294,9 +298,24 @@ export function modelsConfigPut(body: Record<string, unknown> | undefined | null
     return { status: 400, body: { error: "models.json requires a providers object" } };
   }
   try {
-    writeModelsConfig(body);
+    const config = normalizeContextWindowOverrides(body);
+    checkProviderEntries(config);
+    checkImageMaxBytes(config);
+    checkSamplingParams(config);
+    writeModelsConfig(config);
     return { status: 200, body: { success: true } };
   } catch (error) {
+    if (
+      error instanceof ContextWindowError
+      || error instanceof ProviderEntryError
+      || error instanceof ImageMaxBytesError
+      || error instanceof SamplingParamsError
+    ) {
+      return { status: 400, body: { error: error.message } };
+    }
+    if (error instanceof ModelsConfigReadError) {
+      return { status: 422, body: { error: error.message } };
+    }
     return { status: 500, body: { error: String(error) } };
   }
 }
@@ -822,6 +841,15 @@ export async function authLoginStart(
               verificationUri: event.verificationUri,
               intervalSeconds: event.intervalSeconds ?? null,
               expiresInSeconds: event.expiresInSeconds ?? null,
+            },
+          });
+        } else if (event.type === "info") {
+          push({
+            event: "info",
+            data: {
+              type: "info",
+              message: event.message,
+              links: (event.links ?? []).map((link) => ({ url: link.url, label: link.label ?? null })),
             },
           });
         } else {

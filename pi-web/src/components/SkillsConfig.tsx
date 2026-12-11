@@ -95,6 +95,11 @@ export function applySkillToggleResults<
   );
 }
 
+/** What a refused toggle shows: a read-only file in the page's language, any other refusal as the route words it. */
+export function skillToggleError(result: Pick<SkillToggleResult, "error" | "code">, t: Translate): string | undefined {
+  return result.code === "read_only" ? t("skills.readOnly") : result.error;
+}
+
 function updateKey(skill: Skill): string | null {
   return skill.install
     ? `${skill.install.scope}\0${skill.install.package}`
@@ -790,10 +795,10 @@ export function SkillsConfig({
     setSaveError(null);
     setGroupStatus(null);
     try {
-      const res = await window.pi.skillsToggle(skill.filePath, next);
-      const d = (res.body ?? {}) as { success?: boolean; error?: string };
+      const res = await window.pi.skillsToggle(cwd ?? null, skill.filePath, next);
+      const d = (res.body ?? {}) as { success?: boolean } & Pick<SkillToggleResult, "error" | "code">;
       if (res.status !== 200 || d.error) {
-        setSaveError(d.error ?? `HTTP ${res.status}`);
+        setSaveError(skillToggleError(d, t) ?? `HTTP ${res.status}`);
         return;
       }
       setSkills((prev) =>
@@ -812,7 +817,7 @@ export function SkillsConfig({
         return n;
       });
     }
-  }, []);
+  }, [cwd, t]);
 
   // One PATCH for the whole group: each file is edited on its own and
   // reported separately, so the skills the route refuses keep their state and
@@ -827,7 +832,7 @@ export function SkillsConfig({
     setSaveError(null);
     setGroupStatus(null);
     try {
-      const res = await window.pi.skillsBulkToggle(filePaths, disableModelInvocation);
+      const res = await window.pi.skillsBulkToggle(cwd ?? null, filePaths, disableModelInvocation);
       const d = (res.body ?? {}) as { results?: SkillToggleResult[]; error?: string };
       if (res.status !== 200 || d.error || !d.results) throw new Error(d.error ?? `HTTP ${res.status}`);
       const results = d.results;
@@ -839,7 +844,7 @@ export function SkillsConfig({
           group,
           error: [
             t("skills.bulkFailed", { count: failures.length, total: results.length }),
-            ...failures.map((failure) => `${names.get(failure.filePath) ?? failure.filePath}: ${failure.error}`),
+            ...failures.map((failure) => `${names.get(failure.filePath) ?? failure.filePath}: ${skillToggleError(failure, t)}`),
           ].join("\n"),
         });
       }
@@ -853,7 +858,7 @@ export function SkillsConfig({
         return next;
       });
     }
-  }, [t]);
+  }, [cwd, t]);
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
   const bulkBusy = loading || toggling.size > 0 || updatingSkill !== null;

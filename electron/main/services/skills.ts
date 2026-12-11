@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "fs";
-import { homedir } from "os";
 import path from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { setDisableModelInvocation } from "@/lib/skill-frontmatter";
-import type { SkillInstallScope, SkillSearchResult } from "@/lib/api-types";
+import type { SkillInfo, SkillInstallScope, SkillSearchResult, SkillToggleResult } from "@/lib/api-types";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { errorCode, errorMessage } from "@/lib/errors";
 import { readRegularFileText } from "@/lib/regular-file";
 import { isExistingPathWithinRoots } from "@/lib/path-security";
 import { runNpx } from "@/lib/npx";
@@ -170,26 +170,60 @@ export async function skillsList(cwd: string | null): Promise<StatusBody> {
   }
 }
 
-/** PATCH /api/skills — surgical disable-model-invocation toggle. */
-export async function skillsToggle(filePath: string, disableModelInvocation: boolean): Promise<StatusBody> {
-  try {
-    if (!filePath) return { status: 400, body: { error: "filePath required" } };
-    if (!existsSync(filePath)) return { status: 404, body: { error: "file not found" } };
-    const allowedRoots = new Set(await getAllowedFileRoots());
-    allowedRoots.add(getAgentDir());
-    // Globally installed skills live in ~/.agents/skills and are symlinked into
-    // the agent's skills dir; isExistingFilePathAllowed resolves the symlink, so
-    // the real target sits outside getAgentDir(). Allow the global skills root
-    // too (the SDK always treats ~/.agents/skills as trusted).
-    const globalSkillsDir = path.join(homedir(), ".agents", "skills");
-    if (existsSync(globalSkillsDir)) allowedRoots.add(globalSkillsDir);
-    if (!isExistingFilePathAllowed(filePath, allowedRoots)) {
-      return { status: 403, body: { error: "Access denied" } };
-    }
+type ToggleRefusal = Omit<SkillToggleResult, "filePath"> & { status: number; error: string };
 
-    const content = readFileSync(filePath, "utf8");
-    const updated = setDisableModelInvocation(content, disableModelInvocation);
+const READ_ONLY_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
+
+async function checkSkillsCwd(cwd: unknown): Promise<StatusBody | null> {
+  if (typeof cwd !== "string" || !cwd) return { status: 400, body: { error: "cwd required" } };
+  const allowedRoots = await getAllowedFileRoots();
+  if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+    return { status: 403, body: { error: "Access denied" } };
+  }
+  return null;
+}
+
+/** Edits one loaded skill's file, or returns the status and message that refused it. */
+function toggleSkillFile(
+  filePath: string,
+  disableModelInvocation: boolean,
+  skills: SkillInfo[],
+): ToggleRefusal | null {
+  if (!skills.some((item) => item.filePath === filePath) || !existsSync(filePath)) {
+    return { status: 404, error: "Skill not found" };
+  }
+  const content = readFileSync(filePath, "utf8");
+  const updated = setDisableModelInvocation(content, disableModelInvocation);
+  if (updated === content) return null;
+  try {
     writeFileSync(filePath, updated, "utf8");
+  } catch (e) {
+    const code = errorCode(e);
+    if (code && READ_ONLY_CODES.has(code)) return { status: 409, error: "Skill file is read-only", code: "read_only" };
+    throw e;
+  }
+  return null;
+}
+
+/** PATCH /api/skills — surgical disable-model-invocation toggle. */
+export async function skillsToggle(
+  cwd: string | null,
+  filePath: string,
+  disableModelInvocation: boolean,
+): Promise<StatusBody> {
+  try {
+    if (typeof disableModelInvocation !== "boolean") {
+      return { status: 400, body: { error: "disableModelInvocation must be a boolean" } };
+    }
+    if (typeof filePath !== "string" || !filePath) return { status: 400, body: { error: "filePath required" } };
+    const refusedCwd = await checkSkillsCwd(cwd);
+    if (refusedCwd) return refusedCwd;
+    const { skills } = await loadSkillsWithInstallInfo(cwd!);
+    const refused = toggleSkillFile(filePath, disableModelInvocation, skills);
+    if (refused) {
+      const { status, ...answer } = refused;
+      return { status, body: answer };
+    }
     return { status: 200, body: { success: true } };
   } catch (e) {
     return { status: 500, body: { error: String(e) } };
@@ -199,6 +233,7 @@ export async function skillsToggle(filePath: string, disableModelInvocation: boo
 /** PATCH /api/skills bulk form (upstream eceac13): toggle many SKILL.md files,
  *  one result each, so one refusal does not stop the rest. */
 export async function skillsBulkToggle(
+  cwd: string | null,
   filePaths: string[],
   disableModelInvocation: boolean,
 ): Promise<StatusBody> {
@@ -209,26 +244,18 @@ export async function skillsBulkToggle(
     if (typeof disableModelInvocation !== "boolean") {
       return { status: 400, body: { error: "disableModelInvocation must be a boolean" } };
     }
-    const allowedRoots = new Set(await getAllowedFileRoots());
-    allowedRoots.add(getAgentDir());
-    const globalSkillsDir = path.join(homedir(), ".agents", "skills");
-    if (existsSync(globalSkillsDir)) allowedRoots.add(globalSkillsDir);
-    const results: { filePath: string; error?: string }[] = [];
+    const refusedCwd = await checkSkillsCwd(cwd);
+    if (refusedCwd) return refusedCwd;
+    const { skills } = await loadSkillsWithInstallInfo(cwd!);
+    const results: SkillToggleResult[] = [];
     for (const target of new Set(filePaths)) {
       try {
-        if (!existsSync(target)) {
-          results.push({ filePath: target, error: "file not found" });
-          continue;
-        }
-        if (!isExistingFilePathAllowed(target, allowedRoots)) {
-          results.push({ filePath: target, error: "Access denied" });
-          continue;
-        }
-        const content = readFileSync(target, "utf8");
-        writeFileSync(target, setDisableModelInvocation(content, disableModelInvocation), "utf8");
-        results.push({ filePath: target });
+        const refused = toggleSkillFile(target, disableModelInvocation, skills);
+        if (!refused) results.push({ filePath: target });
+        else if (refused.code) results.push({ filePath: target, error: refused.error, code: refused.code });
+        else results.push({ filePath: target, error: refused.error });
       } catch (e) {
-        results.push({ filePath: target, error: e instanceof Error ? e.message : String(e) });
+        results.push({ filePath: target, error: errorMessage(e) });
       }
     }
     return { status: 200, body: { results } };

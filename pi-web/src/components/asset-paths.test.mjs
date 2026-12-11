@@ -15,8 +15,8 @@ test("provider icons reference the sprite with a relative path", async () => {
 
 test("the new-session logo is a document-relative img, not a next/image or a root-absolute src", async () => {
   const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-  assert.match(source, /<img src="icons\/apple-touch-icon\.png" width=\{40\} height=\{40\} alt="" className="new-session-logo"/);
-  assert.doesNotMatch(source, /["'`]\/icons\/apple-touch-icon/);
+  assert.match(source, /<img src="icons\/icon-192\.png" width=\{40\} height=\{40\} alt="" className="new-session-logo"/);
+  assert.doesNotMatch(source, /["'`]\/icons\/(?:apple-touch-icon|icon-192)/);
   assert.doesNotMatch(source, /next\/image/);
 });
 
