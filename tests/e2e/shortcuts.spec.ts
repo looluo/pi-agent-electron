@@ -219,6 +219,18 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
     });
 
+    await test.step("Ctrl+W with the right panel closed leaves it closed and leaves the window open", async () => {
+      await expect(rightPanel).toHaveClass(/right-panel-closed/);
+      await page.keyboard.press("Control+w");
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+      await expect(rightPanel).toHaveClass(/right-panel-closed/);
+      expect(page.isClosed()).toBe(false);
+      const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      expect(windowCount).toBe(1);
+    });
+
     await test.step("Ctrl+Shift+E toggles the right panel", async () => {
       await page.keyboard.press("Control+Shift+E");
       await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
