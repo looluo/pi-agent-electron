@@ -227,6 +227,13 @@ const api: PiBridge = {
   httpProxyGet: () => ipcRenderer.invoke("pi:settings:http-proxy:get"),
   httpProxyPut: (body: { enabled: boolean; httpProxy?: string }) => ipcRenderer.invoke("pi:settings:http-proxy:put", body),
   sessionExport: (id: string) => ipcRenderer.invoke("pi:sessions:export", id),
+  onMenuCommand(listener: (id: string) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, id: string) => {
+      listener(id);
+    };
+    ipcRenderer.on("pi:menu:command", handler);
+    return () => ipcRenderer.removeListener("pi:menu:command", handler);
+  },
 };
 
 contextBridge.exposeInMainWorld("pi", api);

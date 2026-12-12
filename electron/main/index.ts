@@ -6,6 +6,7 @@ import { registerModelsAuthHandlers } from "./ipc-models-auth";
 import { registerSkillsPluginsHandlers } from "./ipc-skills-plugins";
 import { registerMcpHandlers } from "./ipc-mcp";
 import { registerEarlySchemes, registerFilesProtocol } from "./files-protocol";
+import { installAppMenu } from "./app-menu";
 import { repairPathAtStartup } from "./services/shell-path";
 import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
@@ -88,6 +89,7 @@ app.whenReady().then(() => {
   registerSkillsPluginsHandlers();
   registerMcpHandlers();
   createWindow();
+  installAppMenu(() => mainWindow);
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

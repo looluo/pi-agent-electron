@@ -172,6 +172,7 @@ export interface PiBridge {
   httpProxyGet(): Promise<{ status: number; body: Record<string, unknown> | null }>;
   httpProxyPut(body: { enabled: boolean; httpProxy?: string }): Promise<{ status: number; body: Record<string, unknown> | null }>;
   sessionExport(id: string): Promise<{ status: number; body: Record<string, unknown> | null }>;
+  onMenuCommand(handler: (id: string) => void): () => void;
 }
 
 export function bridge(): PiBridge {
