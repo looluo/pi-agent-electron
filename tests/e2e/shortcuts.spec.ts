@@ -150,15 +150,34 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
     });
 
-    await test.step("Ctrl+/ opens the shortcuts dialog and Escape closes it", async () => {
+    await test.step("Ctrl+/ opens the shortcuts dialog, menu clicks are blocked while it is open, and Escape unblocks them", async () => {
       const shortcutsDialog = page.locator('[role="dialog"][aria-modal="true"]');
       await expect(shortcutsDialog).toHaveCount(0);
+      await expect(betaMessage).toBeVisible();
       await page.keyboard.press("Control+Slash");
       await expect(shortcutsDialog).toBeVisible({ timeout: 5_000 });
       await expect(shortcutsDialog).toContainText("Ctrl + N");
       await expect(shortcutsDialog).toContainText("Ctrl + /");
+
+      await app.evaluate(({ Menu }) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById("app.session.new");
+        if (!item) throw new Error("app.session.new menu item not found");
+        item.click();
+      });
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+      await expect(betaMessage).toBeVisible();
+
       await page.keyboard.press("Escape");
       await expect(shortcutsDialog).toHaveCount(0, { timeout: 5_000 });
+
+      await app.evaluate(({ Menu }) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById("app.session.new");
+        if (!item) throw new Error("app.session.new menu item not found");
+        item.click();
+      });
+      await expect(betaMessage).toHaveCount(0, { timeout: 10_000 });
     });
 
     const rightPanel = page.locator("#file-panel");

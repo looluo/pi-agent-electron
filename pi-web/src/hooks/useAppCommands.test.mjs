@@ -4,8 +4,10 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const {
+  appCommandBlocked,
   dispatchAppCommand,
   handleAppCommandKeyDown,
+  handleMenuAppCommand,
   isMacPlatform,
   registerAppCommand,
 } = await jiti.import("./useAppCommands.ts");
@@ -219,5 +221,44 @@ test("handleAppCommandKeyDown restricts .xterm and [data-terminal-input] targets
     assert.deepEqual(calls, [id]);
     assert.equal(event.defaultPrevented, true);
     assert.equal(event.propagationStopped, true);
+  }
+});
+
+test("appCommandBlocked and handleMenuAppCommand apply modal and terminal gates", (t) => {
+  const calls = [];
+  for (const [id] of [...OVER_TERMINAL_CASES, ...NON_TERMINAL_CASES]) {
+    t.after(registerAppCommand(id, () => { calls.push(id); }));
+  }
+
+  const modalTarget = targetMatching("[aria-modal='true']");
+  for (const [id] of [...OVER_TERMINAL_CASES, ...NON_TERMINAL_CASES]) {
+    calls.length = 0;
+    assert.equal(appCommandBlocked(id, modalTarget), true, `${id} should be blocked inside modal`);
+    assert.equal(handleMenuAppCommand(id, modalTarget), false, `${id} menu click should be blocked inside modal`);
+    assert.deepEqual(calls, []);
+  }
+
+  for (const selector of [".xterm", "[data-terminal-input]"]) {
+    const termTarget = targetMatching(selector);
+    for (const [id] of OVER_TERMINAL_CASES) {
+      calls.length = 0;
+      assert.equal(appCommandBlocked(id, termTarget), false, `${id} should be allowed inside ${selector}`);
+      assert.equal(handleMenuAppCommand(id, termTarget), true, `${id} menu click should run inside ${selector}`);
+      assert.deepEqual(calls, [id]);
+    }
+    for (const [id] of NON_TERMINAL_CASES) {
+      calls.length = 0;
+      assert.equal(appCommandBlocked(id, termTarget), true, `${id} should be blocked inside ${selector}`);
+      assert.equal(handleMenuAppCommand(id, termTarget), false, `${id} menu click should be blocked inside ${selector}`);
+      assert.deepEqual(calls, []);
+    }
+  }
+
+  const plainTarget = { closest: () => null };
+  for (const [id] of [...OVER_TERMINAL_CASES, ...NON_TERMINAL_CASES]) {
+    calls.length = 0;
+    assert.equal(appCommandBlocked(id, plainTarget), false, `${id} should be allowed on plain target`);
+    assert.equal(handleMenuAppCommand(id, plainTarget), true, `${id} menu click should run on plain target`);
+    assert.deepEqual(calls, [id]);
   }
 });

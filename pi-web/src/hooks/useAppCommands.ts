@@ -64,11 +64,23 @@ function isInsideTerminal(target: EventTarget | null): boolean {
   return Boolean(element?.closest?.(".xterm") || element?.closest?.("[data-terminal-input]"));
 }
 
+export function appCommandBlocked(id: AppCommandId | string, target: EventTarget | null): boolean {
+  if (isInsideModal(target)) return true;
+  return isInsideTerminal(target) && !OVER_TERMINAL_COMMANDS.has(id as AppCommandId);
+}
+
+export function handleMenuAppCommand(
+  id: AppCommandId | string,
+  activeTarget: EventTarget | null,
+): boolean {
+  if (appCommandBlocked(id, activeTarget)) return false;
+  return dispatchAppCommand(id);
+}
+
 export function handleAppCommandKeyDown(event: AppCommandKeyDownEvent, mac: boolean): boolean {
-  if (event.defaultPrevented || isInsideModal(event.target)) return false;
+  if (event.defaultPrevented) return false;
   const commandId = appCommandForKeyEvent(event, mac);
-  if (!commandId) return false;
-  if (isInsideTerminal(event.target) && !OVER_TERMINAL_COMMANDS.has(commandId)) return false;
+  if (!commandId || appCommandBlocked(commandId, event.target)) return false;
   if (!dispatchAppCommand(commandId)) return false;
   event.preventDefault();
   event.stopPropagation?.();
@@ -107,7 +119,7 @@ export function useAppCommands(): void {
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     const unsubscribeMenu = window.pi?.onMenuCommand?.((id) => {
-      dispatchAppCommand(id);
+      handleMenuAppCommand(id, document.activeElement);
     });
     return () => {
       window.removeEventListener("keydown", onKeyDown, { capture: true });
