@@ -1,4 +1,5 @@
 import { app, BrowserWindow, shell } from "electron";
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { registerIpcHandlers } from "./ipc";
 import { registerModelsAuthHandlers } from "./ipc-models-auth";
@@ -8,6 +9,12 @@ import { registerEarlySchemes, registerFilesProtocol } from "./files-protocol";
 import { repairPathAtStartup } from "./services/shell-path";
 import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
+
+const userDataDir = process.env.PI_WEB_USER_DATA_DIR?.trim();
+if (userDataDir) {
+  mkdirSync(userDataDir, { recursive: true });
+  app.setPath("userData", userDataDir);
+}
 
 registerEarlySchemes();
 
