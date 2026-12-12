@@ -3,23 +3,27 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 // Port of agegr/pi-web PR #45 (automatic session titles, never accepted
-// upstream). The port reshapes the PR to share the manual auto-name path pi-web
-// shipped later: the automatic call rides `pi:sessions:auto-name` with a
-// skipIfNamed guard instead of the PR's separate generate-title route.
-const source = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
+// upstream). Automatic naming runs in the main process (`AgentSessionWrapper`
+// on `agent_end`, opted in by `startRpcSession` for normal sessions only) so
+// sessions finishing after the user switches tabs still get titled. The active
+// renderer view updates immediately via `session_info_changed`; background
+// sessions update via `invalidateSessionListCache()` + catalog polling.
+const useAgentSessionSource = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
 const chatWindowSource = await readFile(new URL("../components/ChatWindow.tsx", import.meta.url), "utf8");
+const sessionChatPanelSource = await readFile(new URL("../components/SessionChatPanel.tsx", import.meta.url), "utf8");
 const appShellSource = await readFile(new URL("../components/AppShell.tsx", import.meta.url), "utf8");
+const wrapperSource = await readFile(new URL("../lib/agent-session-wrapper.ts", import.meta.url), "utf8");
+const rpcManagerSource = await readFile(new URL("../lib/rpc-manager.ts", import.meta.url), "utf8");
 const serviceSource = await readFile(new URL("../../../electron/main/services/sessions.ts", import.meta.url), "utf8");
 const ipcSource = await readFile(new URL("../../../electron/main/ipc.ts", import.meta.url), "utf8");
 const preloadSource = await readFile(new URL("../../../electron/preload/index.ts", import.meta.url), "utf8");
 
-test("automatic naming rides the manual auto-name IPC with a skip-if-named guard", () => {
+test("manual auto-name IPC preserves the skipIfNamed guard before and after generation", () => {
   const autoNameSource = serviceSource.slice(
     serviceSource.indexOf("export async function sessionsAutoName"),
     serviceSource.indexOf("/** Port of app/api/sessions/[id]/entries"),
   );
 
-  // One shared generation path: the manual flow is not duplicated for the automatic call.
   assert.match(autoNameSource, /options: \{ skipIfNamed\?: boolean \} = \{\}/);
   assert.match(autoNameSource, /if \(options\.skipIfNamed\)/);
   assert.match(autoNameSource, /getSessionName\(\)/);
@@ -28,6 +32,11 @@ test("automatic naming rides the manual auto-name IPC with a skip-if-named guard
   assert.ok(
     autoNameSource.indexOf("skipped: true as const, title: currentName")
       < autoNameSource.indexOf("startRpcSession"),
+  );
+  // Also re-checks after generateSessionTitle so a concurrent rename is never clobbered.
+  assert.ok(
+    autoNameSource.indexOf("generateSessionTitle")
+      < autoNameSource.indexOf("skipped: true as const, title: latestName"),
   );
   assert.match(autoNameSource, /generateSessionTitle\(session\.inner/);
   assert.match(
@@ -40,65 +49,38 @@ test("automatic naming rides the manual auto-name IPC with a skip-if-named guard
   );
 });
 
-test("agent completion triggers silent title generation for unnamed sessions", () => {
-  const maybeSource = source.slice(
-    source.indexOf("const maybeAutoNameSession = useCallback"),
-    source.indexOf("const scheduleEventStreamClose = useCallback"),
+test("main-process wrapper drives automatic naming on agent_end for normal sessions only", () => {
+  const subagentRegisterSource = rpcManagerSource.slice(
+    rpcManagerSource.indexOf("const SUBAGENT_CONTROLLER = createSubagentController"),
+    rpcManagerSource.indexOf("export function getSubagentRun"),
   );
-  const finishSource = source.slice(
-    source.indexOf("const finishPromptWithoutStream"),
-    source.indexOf("const waitForPromptSettlement"),
+  const startRpcWrapperSource = rpcManagerSource.slice(
+    rpcManagerSource.indexOf("const wrapper = new AgentSessionWrapper(inner, {", rpcManagerSource.indexOf("export async function startRpcSession")),
+    rpcManagerSource.indexOf("const realSessionId = inner.sessionId"),
   );
-  const settledSource = source.slice(
-    source.indexOf('case "agent_settled"'),
-    source.indexOf('case "prompt_done"'),
-  );
-  const agentEndSource = source.slice(
-    source.indexOf('case "agent_end"'),
-    source.indexOf('case "agent_settled"'),
-  );
-  const promptDoneSource = source.slice(
-    source.indexOf('case "prompt_done"'),
-    source.indexOf('case "prompt_error"'),
+  const agentEndSource = wrapperSource.slice(
+    wrapperSource.indexOf('if (event.type === "agent_end")'),
+    wrapperSource.indexOf('if (event.type === "session_info_changed")'),
   );
 
-  assert.match(maybeSource, /window\.pi\.sessionsAutoName\(sid, \{ skipIfNamed: true \}\)/);
-  // Silent by design: failures never surface (PR #45 behavior).
-  assert.match(maybeSource, /\.catch\(\(\) => null\)/);
-  assert.match(maybeSource, /session\?\.name/);
-  assert.match(maybeSource, /onTitleGenerated\?\.\(sid, title\.trim\(\)\)/);
-  // Concurrent runs of the same session collapse into one generation.
-  assert.match(maybeSource, /autoNameInFlightRef\.current === sid/);
-  // Subagent sessions keep their run-metadata identity, never a chat title.
-  assert.match(maybeSource, /session\?\.relation\?\.kind === "subagent"/);
+  // Normal sessions enable autoName; subagents and side chats do not.
+  assert.match(startRpcWrapperSource, /autoName: !subagentResources && !isSideChat/);
+  assert.doesNotMatch(subagentRegisterSource, /autoName:/);
+  assert.match(agentEndSource, /this\.maybeAutoName\(\);/);
+  assert.match(wrapperSource, /generateSessionTitle/);
+});
 
-  // The SDK emits agent_settled inside prompt()'s finally — BEFORE rpc-manager
-  // resolves prompt_done — so a normal send sees agent_settled while the prompt
-  // ack is still pending. Auto-name must fire before that gate, or the only
-  // reachable settle path for normal sends never titles the session.
-  assert.match(
-    settledSource,
-    /sdkAgentActiveRef\.current = false;[\s\S]*?if \(agentWasActive && rpcPromptPendingRef\.current\) maybeAutoNameSession\(\);[\s\S]*?if \(!agentWasActive \|\| rpcPromptPendingRef\.current\) break;/,
+test("renderer reflects session_info_changed without duplicating title generation calls", () => {
+  const sessionInfoChangedSource = useAgentSessionSource.slice(
+    useAgentSessionSource.indexOf('case "session_info_changed"'),
+    useAgentSessionSource.indexOf("handleAgentEventRef.current = handleAgentEvent;"),
   );
-  // Since #807 the generator snapshots the transcript without waiting for
-  // idle, so the PRIMARY trigger is agent_end (upstream PR #45's original
-  // placement): the first completed turn names the session while retries,
-  // compactions, or queued turns continue toward settle.
-  assert.match(agentEndSource, /maybeAutoNameSession\(\);/);
 
-  // Fallbacks keep covering the no-prompt (extension) and missed-event paths.
-  // Fires where the SDK agent (not a bare prompt) is known to have settled.
-  assert.match(
-    finishSource,
-    /agentWasActive && wasRunning\) \{\s*onAgentEnd\?\.\(\{ aborted: false \}\);[\s\S]*?maybeAutoNameSession\(\);/,
-  );
-  assert.match(
-    settledSource,
-    /if \(wasRunning\) \{\s*onAgentEnd\?\.\(\{ aborted: event\.aborted === true[\s\S]*?\}\);[\s\S]*?maybeAutoNameSession\(\);/,
-  );
-  // Bare prompts (slash commands without an agent run) never trigger a title.
-  assert.doesNotMatch(promptDoneSource, /maybeAutoNameSession/);
-  assert.doesNotMatch(promptDoneSource, /onTitleGenerated/);
+  assert.match(sessionInfoChangedSource, /onTitleGenerated\?\.\(sid, event\.name\.trim\(\)\)/);
+  // Dependency array includes onTitleGenerated so handleAgentEvent never holds a stale callback.
+  assert.match(sessionInfoChangedSource, /onTitleGenerated/);
+  // Renderer no longer calls window.pi.sessionsAutoName directly (main process owns auto-naming).
+  assert.doesNotMatch(useAgentSessionSource, /sessionsAutoName/);
 });
 
 test("generated titles refresh the sidebar without the manual naming status", () => {
@@ -114,6 +96,7 @@ test("generated titles refresh the sidebar without the manual naming status", ()
   // Silent path: no autoNameStatus transitions on automatic generation.
   assert.doesNotMatch(titleSource, /setAutoNameStatus/);
   assert.match(appShellSource, /onTitleGenerated=\{handleTitleGenerated\}/);
+  assert.match(sessionChatPanelSource, /"onTitleGenerated"/);
   assert.match(chatWindowSource, /onTitleGenerated, onAttentionNeeded/);
   assert.match(chatWindowSource, /onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onTitleGenerated/);
 });

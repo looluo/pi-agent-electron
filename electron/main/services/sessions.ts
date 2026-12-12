@@ -325,6 +325,11 @@ export async function sessionsAutoName(id: string, options: { skipIfNamed?: bool
       return { conflict: true as const, error: "The session was closed while its title was being generated. Please try again." };
     }
 
+    if (options.skipIfNamed) {
+      const latestName = session.inner.sessionManager.getSessionName();
+      if (latestName) return { skipped: true as const, title: latestName };
+    }
+
     session.inner.setSessionName(result.title);
     invalidateSessionListCache();
     return { title: result.title, usage: result.usage ?? null };

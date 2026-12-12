@@ -412,7 +412,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const sdkAgentActiveRef = useRef(false);
   const rpcPromptPendingRef = useRef(false);
   const notifiedPromptRunIdRef = useRef(-1);
-  const autoNameInFlightRef = useRef<string | null>(null);
   const bashRunningRef = useRef(false);
   /** The session read under way when a `!` result was held for the run's end (`PendingBash`). */
   const deferredBashReadSeqRef = useRef(0);
@@ -1184,31 +1183,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return true;
   }, [onAgentEnd]);
 
-  // pi-web PR #45 port: name the session automatically once an agent run
-  // settles. Rides the manual auto-name IPC — the server-side skipIfNamed
-  // guard keeps a name set meanwhile (manual rename, earlier auto run) safe —
-  // and stays completely silent on failure.
-  const maybeAutoNameSession = useCallback(() => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    if (session?.relation?.kind === "subagent") return; // identified by its run metadata
-    if (session?.name) return; // cheap client check; the server re-verifies
-    if (autoNameInFlightRef.current === sid) return;
-    autoNameInFlightRef.current = sid;
-    window.pi.sessionsAutoName(sid, { skipIfNamed: true })
-      .catch(() => null)
-      .then((body) => {
-        const result = body as { title?: string; skipped?: boolean } | null;
-        const title = result?.title;
-        if (result && !result.skipped && typeof title === "string" && title.trim()) {
-          onTitleGenerated?.(sid, title.trim());
-        }
-      })
-      .finally(() => {
-        if (autoNameInFlightRef.current === sid) autoNameInFlightRef.current = null;
-      });
-  }, [onTitleGenerated, session?.name, session?.relation?.kind]);
-
   const finishPromptWithoutStream = useCallback(async (sid: string | null = sessionIdRef.current, runId = promptRunIdRef.current) => {
     // Bail out before loadSession too: a stale finish for a previous run
     // must not overwrite the messages of the run currently streaming.
@@ -1231,13 +1205,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         notifyPromptStage(runId);
       } else if (agentWasActive && wasRunning) {
         onAgentEnd?.({ aborted: false });
-        // Fallback for missed agent_end events (no-stream reconcile path);
-        // normally a no-op thanks to in-flight dedupe + skipIfNamed.
-        maybeAutoNameSession();
       }
       if (sid) scheduleEventStreamClose(sid);
     }
-  }, [loadSession, maybeAutoNameSession, notifyPromptStage, onAgentEnd, scheduleEventStreamClose, settleUiStage, settleUnconfirmedSend]);
+  }, [loadSession, notifyPromptStage, onAgentEnd, scheduleEventStreamClose, settleUiStage, settleUnconfirmedSend]);
 
   const waitForPromptSettlement = useCallback(async (sid: string, runId?: number) => {
     await delay(PROMPT_SETTLE_INITIAL_DELAY_MS);
@@ -1484,13 +1455,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase(null);
         setRetryInfo(null);
         dispatch({ type: "end" });
-        // PR #45 auto-title, primary trigger (upstream PR's original placement,
-        // unlocked by #807): the bounded-transcript generator snapshots whatever
-        // the session holds and never waits for idle, so the first completed
-        // turn can name the session while retries/compactions/queued turns
-        // continue. In-flight dedupe absorbs the extra agent_end events and the
-        // settle-path fallbacks; skipIfNamed keeps later runs no-ops.
-        maybeAutoNameSession();
         if (sessionIdRef.current) {
           const sid = sessionIdRef.current;
           const runId = promptRunIdRef.current;
@@ -1514,13 +1478,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "agent_settled": {
         const agentWasActive = sdkAgentActiveRef.current;
         sdkAgentActiveRef.current = false;
-        // The SDK emits agent_settled from inside prompt()'s finally — BEFORE
-        // rpc-manager resolves prompt_done — so for a normal send this event
-        // arrives while rpcPromptPendingRef is still true and the UI-settle
-        // branch below bails out. Fallback (agent_end is primary since #807):
-        // fires only when the early trigger was missed (SSE glitch). Slash-
-        // command prompts never set sdkAgentActiveRef and stay excluded.
-        if (agentWasActive && rpcPromptPendingRef.current) maybeAutoNameSession();
         if (!agentWasActive || rpcPromptPendingRef.current) break;
 
         const sid = sessionIdRef.current;
@@ -1532,9 +1489,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         if (wasRunning) {
           onAgentEnd?.({ aborted: event.aborted === true, ...(event.subagentsActive === true ? { subagentsActive: true } : {}) });
-          // Fallback (extension-run path has no pending prompt, so the early
-          // gate above skips); dedupe + skipIfNamed make repeat fires no-ops.
-          maybeAutoNameSession();
         }
         break;
       }
@@ -1813,8 +1767,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "extension_ui_closed":
         removeExtensionDialog(event.id);
         break;
+      case "session_info_changed": {
+        // Reflect main-process auto-titles (and /name or extension renames) in
+        // the active view + sidebar without waiting for the catalog poll.
+        const sid = sessionIdRef.current;
+        if (sid && typeof event.name === "string" && event.name.trim()) {
+          onTitleGenerated?.(sid, event.name.trim());
+        }
+        break;
+      }
     }
-  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onTitleGenerated, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {

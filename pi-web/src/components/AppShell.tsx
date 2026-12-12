@@ -3161,6 +3161,7 @@ export function AppShell() {
               }}
               onOpenSettings={openSettingsSection}
               onToolEnd={handleToolEnd}
+              onTitleGenerated={handleTitleGenerated}
               onFilesUploaded={handleExplorerRefresh}
               soundEnabled={soundEnabled}
               onSoundToggle={onSoundToggle}

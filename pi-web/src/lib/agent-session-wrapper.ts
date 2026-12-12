@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { PiWebAgentEvent, ServerAgentEvent } from "./agent-events";
-import { getAgentDir, SessionManager, type AgentSessionEvent, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, SessionManager, type AgentSession, type AgentSessionEvent, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "crypto";
 import { existsSync, statSync } from "fs";
@@ -47,6 +47,7 @@ import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type 
 import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server";
 import { readSessionToolSelection } from "./session-tool-selection";
 import { ExtensionUiHost } from "./extension-ui-host";
+import { generateSessionTitle } from "./session-title";
 import { recordSessionClosed } from "./rpc-session-lifecycle";
 
 // AgentSessionWrapper: one pi AgentSession as pi-web runs it (commands, events,
@@ -143,6 +144,14 @@ type AgentSessionWrapperOptions = {
   afterSessionStart?: () => Promise<void>;
   /** The deferred model (#1240) and level afterSessionStart switches to; see pendingStartupModel(). */
   deferredStartupModel?: StartupModelTarget;
+  /**
+   * Automatically generate a title for unnamed sessions when a turn finishes
+   * (`agent_end`), in the main process so sessions finishing after the user
+   * switched tabs still get titled. Omitted for subagents, side chats, and
+   * tests that mock `inner` without a title stream; a function may be passed
+   * for testing.
+   */
+  autoName?: boolean | ((session: AgentSession) => Promise<{ title: string }>);
 };
 
 type StartupModelTarget = { provider: string; id: string; thinkingLevel?: string };
@@ -382,6 +391,8 @@ export class AgentSessionWrapper {
   private readonly sideChat: boolean;
   private readonly afterSessionStart?: () => Promise<void>;
   private deferredStartupModel: StartupModelTarget | null;
+  private readonly autoNameFn?: (session: AgentSession) => Promise<{ title: string }>;
+  private autoNameInFlight = false;
   // What the session was built on, so a model or level picked before the deferred switch stands.
   private readonly builtOnModel: string | undefined;
   private readonly builtOnThinkingLevel: string | undefined;
@@ -463,6 +474,11 @@ export class AgentSessionWrapper {
     this.sideChat = options.sideChat === true;
     this.afterSessionStart = options.afterSessionStart;
     this.deferredStartupModel = options.deferredStartupModel ?? null;
+    this.autoNameFn = options.autoName === true
+      ? generateSessionTitle
+      : typeof options.autoName === "function"
+        ? options.autoName
+        : undefined;
     this.builtOnModel = inner.model && `${inner.model.provider}/${inner.model.id}`;
     this.builtOnThinkingLevel = inner.agent?.state?.thinkingLevel;
     this.startupNotices = options.startupIssues ? [] : null;
@@ -721,6 +737,7 @@ export class AgentSessionWrapper {
         this.activeToolEvents.clear();
         this.completedToolEvents.clear();
         this.pendingParallelToolCalls.clear();
+        this.maybeAutoName();
       }
       // A name from setSessionName(), an extension's included: a title generated
       // in the background lands after the run's agent_end, a command's with no
@@ -1233,6 +1250,38 @@ export class AgentSessionWrapper {
     const recorded = getLatestModelChange(manager.getBranch());
     if (!recorded || (recorded.provider === model.provider && recorded.modelId === model.id)) return;
     manager.appendModelChange(model.provider, model.id);
+  }
+
+  /**
+   * pi-web PR #45 port, driven in the main process so sessions that finish
+   * after the user switched tabs or opened a new composer still get titled.
+   * In-flight dedupe absorbs extra `agent_end` events during retries,
+   * compactions, or queued turns; re-checking `getSessionName()` before and
+   * after generation protects any manual rename or earlier title.
+   */
+  private maybeAutoName(): void {
+    if (!this.autoNameFn || this.autoNameInFlight || !this.isAlive()) return;
+    if (this.inner.sessionManager.getSessionName()) return;
+    const generate = this.autoNameFn;
+    this.autoNameInFlight = true;
+    void generate(this.inner as unknown as AgentSession)
+      .then((result) => {
+        if (!this.isAlive()) return;
+        if (this.inner.sessionManager.getSessionName()) return;
+        const title = result.title.trim();
+        if (!title) return;
+        this.inner.setSessionName(title);
+        invalidateSessionListCache();
+      })
+      .catch((error) => {
+        console.warn(
+          `[pi-web] auto-title failed for session ${this.sessionId}:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      })
+      .finally(() => {
+        this.autoNameInFlight = false;
+      });
   }
 
   /** The first prompt names a side chat that still has the name it started with. */
