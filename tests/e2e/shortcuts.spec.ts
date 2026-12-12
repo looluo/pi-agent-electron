@@ -41,6 +41,23 @@ async function createTwoSessionFixture(): Promise<string> {
     join(targetDir, "2026-09-08T00-01-00-000Z_01e2e000-0000-7000-8000-00000000f1a8.jsonl"),
     [header, msg].join("\n") + "\n",
   );
+  // A provider that needs no credentials, so the composer's model picker has a row to open on.
+  writeFileSync(join(agentHome, "models.json"), JSON.stringify({
+    providers: {
+      "shortcuts-fixture": {
+        baseUrl: "http://127.0.0.1:9/v1",
+        apiKey: "fixture-key",
+        api: "openai-completions",
+        models: [{
+          id: "fixture-model-alpha",
+          name: "Fixture Model Alpha",
+          contextWindow: 8192,
+          maxTokens: 1024,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }],
+      },
+    },
+  }));
   return agentHome;
 }
 
@@ -148,6 +165,16 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false", { timeout: 5_000 });
       await page.keyboard.press("Control+b");
       await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
+    });
+
+    await test.step("Ctrl+Shift+M opens the model picker", async () => {
+      const picker = page.getByRole("listbox");
+      await expect(picker).toHaveCount(0);
+      await page.keyboard.press("Control+Shift+KeyM");
+      await expect(picker).toBeVisible({ timeout: 5_000 });
+      await expect(picker).toContainText("Fixture Model Alpha");
+      await page.keyboard.press("Escape");
+      await expect(picker).toHaveCount(0, { timeout: 5_000 });
     });
 
     await test.step("Ctrl+/ opens the shortcuts dialog, menu clicks are blocked while it is open, and Escape unblocks them", async () => {
