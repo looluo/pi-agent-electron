@@ -20,17 +20,19 @@ export interface AppCommand {
   /** i18n key of the command name, shown in the menu and in the shortcuts dialog. */
   label: MessageKey;
   menu: "file" | "help" | "none";
+  /** Run even when focus is inside a terminal or custom-UI terminal key input. */
+  overTerminal?: true;
 }
 
 export const APP_COMMANDS: readonly AppCommand[] = [
   { id: "app.session.new", chords: ["mod+n"], label: "desktop.command.newSession", menu: "file" },
   { id: "app.sessions.search", chords: ["mod+k"], label: "sidebar.toggleSessionSearch", menu: "none" },
-  { id: "app.sessions.next", chords: ["mod+tab"], label: "desktop.command.nextSession", menu: "none" },
-  { id: "app.sessions.previous", chords: ["mod+shift+tab"], label: "desktop.command.previousSession", menu: "none" },
+  { id: "app.sessions.next", chords: ["mod+tab"], label: "desktop.command.nextSession", menu: "none", overTerminal: true },
+  { id: "app.sessions.previous", chords: ["mod+shift+tab"], label: "desktop.command.previousSession", menu: "none", overTerminal: true },
   { id: "app.sidebar.toggle", chords: ["mod+b"], label: "desktop.command.toggleSidebar", menu: "none" },
   { id: "app.panel.toggle", chords: ["mod+shift+e"], label: "desktop.command.togglePanel", menu: "none" },
-  { id: "app.terminal.toggle", chords: ["ctrl+`"], label: "desktop.command.toggleTerminal", menu: "none" },
-  { id: "app.tab.close", chords: ["mod+w"], label: "desktop.command.closeTab", menu: "file" },
+  { id: "app.terminal.toggle", chords: ["ctrl+`"], label: "desktop.command.toggleTerminal", menu: "none", overTerminal: true },
+  { id: "app.tab.close", chords: ["mod+w"], label: "desktop.command.closeTab", menu: "file", overTerminal: true },
   { id: "app.model.select", chords: ["mod+shift+m"], label: "chat.selectModel", menu: "none" },
   { id: "app.settings.open", chords: ["mod+,"], label: "common.settings", menu: "file" },
   { id: "app.shortcuts.show", chords: ["mod+/"], label: "desktop.command.shortcuts", menu: "help" },

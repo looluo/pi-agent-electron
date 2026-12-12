@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { appCommandForKeyEvent, type KeyboardEventLike } from "@/lib/app-command-keys";
-import type { AppCommandId } from "@/lib/app-commands";
+import { APP_COMMANDS, type AppCommandId } from "@/lib/app-commands";
 
 export type AppCommandHandler = () => boolean | void;
 
@@ -40,20 +40,41 @@ export interface AppCommandKeyDownEvent extends KeyboardEventLike {
   stopPropagation?(): void;
 }
 
-function isInsideModal(target: EventTarget | null): boolean {
-  if (!target || typeof target !== "object") return false;
-  const element = "closest" in target && typeof (target as Element).closest === "function"
-    ? (target as Element)
-    : "parentElement" in target
-      ? (target as { parentElement?: Element | null }).parentElement ?? null
-      : null;
-  return Boolean(element?.closest?.("[aria-modal='true']"));
+const OVER_TERMINAL_COMMANDS = new Set<AppCommandId>(
+  APP_COMMANDS.filter((command) => command.overTerminal).map((command) => command.id),
+);
+
+function targetElement(target: EventTarget | null): Element | null {
+  if (!target || typeof target !== "object") return null;
+  if ("closest" in target && typeof (target as Element).closest === "function") {
+    return target as Element;
+  }
+  if ("parentElement" in target) {
+    return (target as { parentElement?: Element | null }).parentElement ?? null;
+  }
+  return null;
 }
 
+function isInsideModal(target: EventTarget | null): boolean {
+  return Boolean(targetElement(target)?.closest?.("[aria-modal='true']"));
+}
+
+function isInsideTerminal(target: EventTarget | null): boolean {
+  const element = targetElement(target);
+  return Boolean(element?.closest?.(".xterm") || element?.closest?.("[data-terminal-input]"));
+}
+
+/**
+ * Dispatches app commands from the window capture listener before xterm consumes Ctrl keys.
+ * When the event target sits inside `.xterm` or `[data-terminal-input]`, only commands marked
+ * `overTerminal` run; all other chords return false untouched so the terminal receives them.
+ * Events already default-prevented or targeting elements inside `[aria-modal='true']` are skipped.
+ */
 export function handleAppCommandKeyDown(event: AppCommandKeyDownEvent, mac: boolean): boolean {
   if (event.defaultPrevented || isInsideModal(event.target)) return false;
   const commandId = appCommandForKeyEvent(event, mac);
   if (!commandId) return false;
+  if (isInsideTerminal(event.target) && !OVER_TERMINAL_COMMANDS.has(commandId)) return false;
   if (!dispatchAppCommand(commandId)) return false;
   event.preventDefault();
   event.stopPropagation?.();

@@ -24,6 +24,7 @@ export function CustomUiKeyInput({
   return (
     <textarea
       ref={ref}
+      data-terminal-input
       aria-label={t("chat.extensionInput")}
       autoCapitalize="off"
       autoComplete="off"

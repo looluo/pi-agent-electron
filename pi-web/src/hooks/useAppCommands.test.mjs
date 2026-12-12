@@ -148,3 +148,79 @@ test("isMacPlatform checks userAgentData.platform then platform", () => {
   assert.equal(isMacPlatform({ platform: "Win32" }), false);
   assert.equal(isMacPlatform(undefined), false);
 });
+
+function targetMatching(matchedSelector) {
+  return {
+    closest(selector) {
+      const parts = selector.split(",").map((part) => part.trim());
+      return parts.includes(matchedSelector) ? {} : null;
+    },
+  };
+}
+
+const OVER_TERMINAL_CASES = [
+  ["app.terminal.toggle", { key: "`", code: "Backquote", ctrlKey: true }],
+  ["app.tab.close", { key: "w", code: "KeyW", ctrlKey: true }],
+  ["app.sessions.next", { key: "Tab", code: "Tab", ctrlKey: true }],
+  ["app.sessions.previous", { key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true }],
+];
+
+const NON_TERMINAL_CASES = [
+  ["app.session.new", { key: "n", code: "KeyN", ctrlKey: true }],
+  ["app.sidebar.toggle", { key: "b", code: "KeyB", ctrlKey: true }],
+  ["app.sessions.search", { key: "k", code: "KeyK", ctrlKey: true }],
+  ["app.model.select", { key: "M", code: "KeyM", ctrlKey: true, shiftKey: true }],
+  ["app.shortcuts.show", { key: "/", code: "Slash", ctrlKey: true }],
+  ["app.panel.toggle", { key: "E", code: "KeyE", ctrlKey: true, shiftKey: true }],
+  ["app.settings.open", { key: ",", code: "Comma", ctrlKey: true }],
+];
+
+test("handleAppCommandKeyDown restricts .xterm and [data-terminal-input] targets to overTerminal commands", (t) => {
+  const calls = [];
+  for (const [id] of [...OVER_TERMINAL_CASES, ...NON_TERMINAL_CASES]) {
+    t.after(registerAppCommand(id, () => { calls.push(id); }));
+  }
+
+  for (const selector of [".xterm", "[data-terminal-input]"]) {
+    for (const [id, keyInit] of OVER_TERMINAL_CASES) {
+      calls.length = 0;
+      const event = keydown({ ...keyInit, target: targetMatching(selector) });
+      assert.equal(handleAppCommandKeyDown(event, false), true, `${id} should run inside ${selector}`);
+      assert.deepEqual(calls, [id]);
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(event.propagationStopped, true);
+    }
+
+    for (const [id, keyInit] of NON_TERMINAL_CASES) {
+      calls.length = 0;
+      const event = keydown({ ...keyInit, target: targetMatching(selector) });
+      assert.equal(handleAppCommandKeyDown(event, false), false, `${id} should pass through inside ${selector}`);
+      assert.deepEqual(calls, []);
+      assert.equal(event.defaultPrevented, false);
+      assert.equal(event.propagationStopped, false);
+    }
+  }
+
+  // Non-Element target (e.g., Text node) whose parentElement sits inside a terminal is also gated.
+  calls.length = 0;
+  const textNodeEvent = keydown({
+    key: "b",
+    code: "KeyB",
+    ctrlKey: true,
+    target: { parentElement: targetMatching(".xterm") },
+  });
+  assert.equal(handleAppCommandKeyDown(textNodeEvent, false), false);
+  assert.deepEqual(calls, []);
+  assert.equal(textNodeEvent.defaultPrevented, false);
+  assert.equal(textNodeEvent.propagationStopped, false);
+
+  // Outside terminal targets, every command runs as before.
+  for (const [id, keyInit] of [...OVER_TERMINAL_CASES, ...NON_TERMINAL_CASES]) {
+    calls.length = 0;
+    const event = keydown({ ...keyInit, target: { closest: () => null } });
+    assert.equal(handleAppCommandKeyDown(event, false), true, `${id} should run outside terminals`);
+    assert.deepEqual(calls, [id]);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(event.propagationStopped, true);
+  }
+});

@@ -161,6 +161,16 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
     await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 10_000 });
     const terminalSection = page.locator("section.terminal-panel");
     await expect(terminalSection).toBeVisible({ timeout: 10_000 });
+
+    // While the terminal tab is open and focused, Ctrl+B reaches the terminal instead of toggling the sidebar.
+    const terminalInput = terminalSection.locator(".xterm .xterm-helper-textarea");
+    await expect(terminalInput).toBeFocused({ timeout: 10_000 });
+    await page.keyboard.press("Control+b");
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+
     await page.keyboard.press("Control+Backquote");
     await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
     await page.keyboard.press("Control+Backquote");
