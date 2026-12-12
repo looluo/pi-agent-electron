@@ -115,6 +115,7 @@ import {
 } from "@/lib/unread-markers";
 import { isPageAttended, subscribePageAttention } from "@/lib/user-attention";
 import { useFilesPlacement } from "@/hooks/useFilesPlacement";
+import { useAppCommand } from "@/hooks/useAppCommands";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile, useTouchRows } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
@@ -2563,6 +2564,38 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // sessions' search alone; the files section's header has the files'.
   const sessionsShown = stacked || sidebarTab === "sessions";
   const searchesFiles = !stacked && sidebarTab === "files" && explorerCwd !== null;
+  const handleToggleSearch = useCallback(() => {
+    // The search of the tab in view: the files tab's searches its
+    // files; without a folder there, it opens the sessions tab's.
+    if (searchesFiles) {
+      setFileSearchOpen((open) => !open);
+      return;
+    }
+    if (!sessionsShown) {
+      switchTab("sessions");
+      setSessionSearchOpen(true);
+      return;
+    }
+    setSessionSearchOpen((open) => !open);
+  }, [searchesFiles, sessionsShown, switchTab]);
+  const stepSession = useCallback((delta: 1 | -1) => {
+    const seen = new Set<string>();
+    const sessionRows: SessionRow[] = [];
+    for (const row of visibleRows) {
+      if (row.kind !== "session" || seen.has(row.family.root.id)) continue;
+      seen.add(row.family.root.id);
+      sessionRows.push(row);
+    }
+    if (sessionRows.length < 2) return false;
+    const currentIndex = sessionRows.findIndex((row) => row.family.root.id === selectedSessionId);
+    const nextIndex = currentIndex === -1
+      ? (delta === 1 ? 0 : sessionRows.length - 1)
+      : (currentIndex + delta + sessionRows.length) % sessionRows.length;
+    handleSelectSessionFromList(sessionRows[nextIndex].family.root);
+  }, [visibleRows, selectedSessionId, handleSelectSessionFromList]);
+  useAppCommand("app.sessions.search", handleToggleSearch);
+  useAppCommand("app.sessions.next", useCallback(() => stepSession(1), [stepSession]));
+  useAppCommand("app.sessions.previous", useCallback(() => stepSession(-1), [stepSession]));
   // Sort by date is pressed while the recent list is in view: not on the
   // files tab, nor under the archive view.
   const listModePressed = listMode === "recent" && sessionsShown && !archiveView;
@@ -2751,20 +2784,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         <button
           ref={searchButtonRef}
           type="button"
-          onClick={() => {
-            // The search of the tab in view: the files tab's searches its
-            // files; without a folder there, it opens the sessions tab's.
-            if (searchesFiles) {
-              setFileSearchOpen((open) => !open);
-              return;
-            }
-            if (!sessionsShown) {
-              switchTab("sessions");
-              setSessionSearchOpen(true);
-              return;
-            }
-            setSessionSearchOpen((open) => !open);
-          }}
+          onClick={handleToggleSearch}
           title={searchesFiles ? t("sidebar.searchFiles") : t("sidebar.toggleSessionSearch")}
           aria-label={searchesFiles ? t("sidebar.searchFiles") : t("sidebar.toggleSessionSearch")}
           aria-expanded={searchesFiles ? fileSearchOpen : sessionSearchOpen}
