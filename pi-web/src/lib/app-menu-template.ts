@@ -66,7 +66,7 @@ export function buildAppMenuTemplate({
     commandItem("app.tab.close"),
     { type: "separator" },
     mac
-      ? { role: "close" }
+      ? { role: "close", accelerator: "" }
       : { label: t("desktop.menu.exit"), role: "quit", accelerator: "" },
   ];
 

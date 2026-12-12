@@ -93,4 +93,15 @@ test("macOS template includes appMenu, editMenu, windowMenu, and File > close", 
   const fileRoles = fileMenu.submenu.map((item) => item.role?.toLowerCase()).filter(Boolean);
   assert.equal(fileRoles.includes("close"), true);
   assert.equal(fileRoles.includes("quit"), false);
+
+  const all = flattenItems(template);
+  const closeItem = all.find((item) => item.role?.toLowerCase() === "close");
+  assert.ok(closeItem, "expected close role item on macOS");
+  assert.equal(closeItem.accelerator, "");
+
+  for (const item of all) {
+    if (item.id === "app.tab.close") continue;
+    const keyPart = item.accelerator?.split("+").at(-1)?.toLowerCase();
+    assert.notEqual(keyPart, "w", `unexpected W accelerator on ${item.id ?? item.role ?? item.label}`);
+  }
 });
