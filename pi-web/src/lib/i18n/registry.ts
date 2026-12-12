@@ -3,6 +3,7 @@ import { zhCNLocale } from "./messages/zh-CN";
 import { zhTWLocale } from "./messages/zh-TW";
 import { koLocale } from "./messages/ko";
 import { ruLocale } from "./messages/ru";
+import { desktopMessages } from "./messages/desktop";
 import type { Locale, LocalePlugin } from "./types";
 
 const localePlugins = new Map<string, LocalePlugin>();
@@ -51,8 +52,12 @@ export function resolveBrowserLocale(languages: readonly string[]): Locale {
   return "en";
 }
 
-registerLocale(enLocale);
-registerLocale(zhCNLocale);
-registerLocale(zhTWLocale);
-registerLocale(koLocale);
-registerLocale(ruLocale);
+function withDesktopMessages(plugin: LocalePlugin, locale: Locale): LocalePlugin {
+  return { ...plugin, messages: { ...plugin.messages, ...desktopMessages[locale] } };
+}
+
+registerLocale(withDesktopMessages(enLocale, "en"));
+registerLocale(withDesktopMessages(zhCNLocale, "zh-CN"));
+registerLocale(withDesktopMessages(zhTWLocale, "zh-TW"));
+registerLocale(withDesktopMessages(koLocale, "ko"));
+registerLocale(withDesktopMessages(ruLocale, "ru"));
