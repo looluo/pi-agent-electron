@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useAppCommand } from "@/hooks/useAppCommands";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -146,22 +146,10 @@ export function ModelSelector({
     ? (isListed(options, value) ?? isListed(allOptions, value))?.name ?? value.modelId
     : emptyLabel ?? (options.length > 0 ? t("chat.selectModel") : t("chat.noModels")));
 
-  const openDropdown = useCallback((trigger: HTMLButtonElement | null = triggerRef.current) => {
-    if (!trigger || locked) return false;
-    const rect = trigger.getBoundingClientRect();
-    setAnchorRect({ top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width });
-    setShowAll(false);
-    setOpen(true);
-    return true;
-  }, [locked]);
-
   useAppCommand(
     "app.model.select",
-    variant === "toolbar"
-      ? () => {
-        if (isMobile || locked) return false;
-        return openDropdown();
-      }
+    variant === "toolbar" && !isMobile
+      ? () => { triggerRef.current?.click(); }
       : null,
   );
 
@@ -282,12 +270,13 @@ export function ModelSelector({
         title={busy ? t("chat.switchingModel") : locked ? currentName : options.length > 0 || onClear ? t("chat.changeModel") : t("chat.noAvailableModels")}
         style={buttonStyle}
         onClick={(event) => {
-          if (open) {
-            setFilter("");
-            setOpen(false);
-          } else {
-            openDropdown(event.currentTarget);
-          }
+          const rect = event.currentTarget.getBoundingClientRect();
+          setAnchorRect({ top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width });
+          setOpen((current) => {
+            if (current) setFilter("");
+            else setShowAll(false);
+            return !current;
+          });
         }}
         onMouseEnter={(event) => {
           if (locked) return;
