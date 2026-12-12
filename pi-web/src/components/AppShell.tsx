@@ -19,6 +19,7 @@ import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, updateKeptFileTabIds, type ParkedFileWorkspace } from "./file-tab-state";
 import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import type { ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { AgentMiniStrip } from "./AgentMiniStrip";
@@ -1644,6 +1645,11 @@ export function AppShell() {
     if (isMobile) return false;
     openSettingsSection("general");
   }, [isMobile, openSettingsSection]));
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useAppCommand(
+    "app.shortcuts.show",
+    shortcutsOpen || isMobile ? null : () => setShortcutsOpen(true),
+  );
 
   // An extension's ctx.shutdown() ended the session's runtime, as pi quits: leave it the
   // way a deleted session is left (the refreshed list shows whether its file remains).
@@ -3260,6 +3266,9 @@ export function AppShell() {
         onOpenTrustDialog={openProjectTrustDialog}
         onProjectTrustChanged={handleProjectTrustChanged}
       />
+    )}
+    {shortcutsOpen && (
+      <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />
     )}
     {/* After Settings, so it opens above it (z-index 1100 over 1000) when Settings › MCP asks for it. */}
     {projectTrustDialogOpen && projectTrustCwd && (
