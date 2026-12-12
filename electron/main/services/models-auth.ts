@@ -5,9 +5,8 @@ import { join, resolve } from "path";
 import { randomUUID } from "crypto";
 import { app } from "electron";
 import type { AssistantMessage } from "@earendil-works/pi-ai/compat";
-import { createAgentSessionServices, getAgentDir, ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createLoginOptions, createModelRuntimeWithExtensions } from "@/lib/model-runtime";
-import { llamaCppExtension } from "@/lib/pi-sdk-internals";
+import { getAgentDir, ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createLoginOptions, createModelRuntimeWithExtensions, createSettingsManagerForCwd, getModelRuntimeForCwd } from "@/lib/model-runtime";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import {
   loadModelsWithCache,
@@ -16,7 +15,7 @@ import {
   type ModelsData,
 } from "@/lib/models-cache";
 import { orderSelectorModels, resolveVisibleModels, selectInitialModelScope } from "@/lib/model-scope";
-import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
+import { providerDisplayNames, withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { inferRemovedWorktree } from "@/lib/worktree";
@@ -28,7 +27,6 @@ import {
 } from "@/lib/default-preferences";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage } from "@/lib/errors";
-import { projectTrustReloadOptions } from "@/lib/project-trust";
 import { ModelsConfigReadError, readModelsConfig, writeModelsConfig } from "@/lib/models-config-store";
 import { ContextWindowError, normalizeContextWindowOverrides } from "@/lib/model-context";
 import { checkProviderEntries, ProviderEntryError } from "@/lib/model-provider-check";
@@ -66,21 +64,14 @@ async function loadModels(cwd: string, scopeAll = false): Promise<ModelsData> {
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
 
   const agentDir = getAgentDir();
-  const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
-  const services = await createAgentSessionServices({
-    cwd,
-    agentDir,
-    resourceLoaderOptions: { extensionFactories: [llamaCppExtension] },
-    ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
-  });
-  const modelError = services.modelRuntime.getError();
-  const settings: SettingsManager = services.settingsManager;
-  await rememberProviderModels(services.modelRuntime);
-  const providerNames = providerDisplayNames(services.modelRuntime);
+  const settings: SettingsManager = createSettingsManagerForCwd(cwd, agentDir);
+  const modelRuntime = await getModelRuntimeForCwd(cwd, settings, agentDir);
+  const modelError = modelRuntime.getError();
+  const providerNames = providerDisplayNames(modelRuntime);
   // `enabledModels` supports globs and fuzzy patterns, so resolve it the same
   // way the CLI does instead of comparing pattern strings literally (#307).
   const scope = await resolveVisibleModels(
-    withDeferredProviderModels(services.modelRuntime),
+    withDeferredProviderModels(modelRuntime),
     scopeAll ? undefined : settings.getEnabledModels(),
   );
   const { visible, thinkingLevelPins, warnings } = scope;
@@ -231,14 +222,7 @@ export async function modelsDefaultPut(rawBody: unknown): Promise<StatusBody> {
 
   try {
     const agentDir = getAgentDir();
-    const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
-    const services = await createAgentSessionServices({
-      cwd,
-      agentDir,
-      resourceLoaderOptions: { extensionFactories: [llamaCppExtension] },
-      ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
-    });
-    const { settingsManager } = services;
+    const settingsManager = createSettingsManagerForCwd(cwd, agentDir);
 
     const shadowed = shadowingProjectKeys(settingsManager, edit);
     if (shadowed.length > 0) {
@@ -255,7 +239,8 @@ export async function modelsDefaultPut(rawBody: unknown): Promise<StatusBody> {
     }
 
     if (edit.model) {
-      const scope = await resolveVisibleModels(withDeferredProviderModels(services.modelRuntime), settingsManager.getEnabledModels());
+      const modelRuntime = await getModelRuntimeForCwd(cwd, settingsManager, agentDir);
+      const scope = await resolveVisibleModels(withDeferredProviderModels(modelRuntime), settingsManager.getEnabledModels());
       const { provider, modelId } = edit.model;
       if (!scope.visible.some((model) => model.provider === provider && model.id === modelId)) {
         return { status: 404, body: { error: `Model not available: ${provider}/${modelId}` } };

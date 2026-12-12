@@ -275,6 +275,8 @@ test("all project resource loaders and reloads enforce project trust", async () 
     .map((path) => readFile(new URL(path, import.meta.url), "utf8")))).join("\n");
   // Electron fork: the routes live in main-process services.
   const modelsSource = await readFile(new URL("../../../electron/main/services/models-auth.ts", import.meta.url), "utf8");
+  const modelsDefaultSource = modelsSource;
+  const modelRuntimeSource = await readFile(new URL("./model-runtime.ts", import.meta.url), "utf8");
   const skillsSource = await readFile(new URL("./skills-service.ts", import.meta.url), "utf8");
   // Fork: the routes live in electron/main/services (typed IPC), not app/api.
   const skillsInstallSource = skillsSource;
@@ -290,8 +292,16 @@ test("all project resource loaders and reloads enforce project trust", async () 
     2,
   );
 
-  assert.match(modelsSource, /projectTrustReloadOptions\(cwd, agentDir\)/);
-  assert.match(modelsSource, /resourceLoaderReloadOptions: trustReloadOptions/);
+  assert.match(modelsSource, /createSettingsManagerForCwd\(cwd, agentDir\)/);
+  assert.match(modelsSource, /getModelRuntimeForCwd\(cwd, settings, agentDir\)/);
+  assert.doesNotMatch(modelsSource, /createAgentSessionServices\(/);
+  assert.match(modelsDefaultSource, /createSettingsManagerForCwd\(cwd, agentDir\)/);
+  assert.match(modelsDefaultSource, /getModelRuntimeForCwd\(cwd, settingsManager, agentDir\)/);
+  assert.doesNotMatch(modelsDefaultSource, /createAgentSessionServices\(/);
+  assert.match(modelRuntimeSource, /projectTrusted: getProjectTrustStatus\(cwd, agentDir\)\.trusted/);
+  assert.match(modelRuntimeSource, /settingsManager\.isProjectTrusted\(\)/);
+  assert.match(modelRuntimeSource, /projectTrustReloadOptions\(cwd, agentDir\)/);
+  assert.match(modelRuntimeSource, /resourceLoaderReloadOptions: trustReloadOptions/);
   assert.match(skillsSource, /loader\.reload\(projectTrustReloadOptions\(cwd, agentDir\)\)/);
   assert.match(pluginsSource, /projectTrusted: projectTrust\.trusted/);
   assert.match(
