@@ -149,7 +149,13 @@ export function ModelSelector({
   useAppCommand(
     "app.model.select",
     variant === "toolbar" && !isMobile
-      ? () => { triggerRef.current?.click(); }
+      ? () => {
+        // Escape closes the dropdown from its root, so the trigger takes focus first as a pointer click would.
+        const trigger = triggerRef.current;
+        if (!trigger) return false;
+        trigger.focus();
+        trigger.click();
+      }
       : null,
   );
 
