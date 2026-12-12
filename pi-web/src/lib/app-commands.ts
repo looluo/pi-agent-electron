@@ -27,8 +27,8 @@ export interface AppCommand {
 export const APP_COMMANDS: readonly AppCommand[] = [
   { id: "app.session.new", chords: ["mod+n"], label: "desktop.command.newSession", menu: "file" },
   { id: "app.sessions.search", chords: ["mod+k"], label: "sidebar.toggleSessionSearch", menu: "none" },
-  { id: "app.sessions.next", chords: ["mod+tab"], label: "desktop.command.nextSession", menu: "none", overTerminal: true },
-  { id: "app.sessions.previous", chords: ["mod+shift+tab"], label: "desktop.command.previousSession", menu: "none", overTerminal: true },
+  { id: "app.sessions.next", chords: ["ctrl+tab"], label: "desktop.command.nextSession", menu: "none", overTerminal: true },
+  { id: "app.sessions.previous", chords: ["ctrl+shift+tab"], label: "desktop.command.previousSession", menu: "none", overTerminal: true },
   { id: "app.sidebar.toggle", chords: ["mod+b"], label: "desktop.command.toggleSidebar", menu: "none" },
   { id: "app.panel.toggle", chords: ["mod+shift+e"], label: "desktop.command.togglePanel", menu: "none" },
   { id: "app.terminal.toggle", chords: ["ctrl+`"], label: "desktop.command.toggleTerminal", menu: "none", overTerminal: true },

@@ -98,3 +98,16 @@ test("no two commands share a resolved chord on either platform", () => {
     }
   }
 });
+
+test("session switching uses literal ctrl on macOS while new session keeps meta", () => {
+  const byId = Object.fromEntries(APP_COMMANDS.map((cmd) => [cmd.id, cmd]));
+  assert.equal(resolveChord(byId["app.sessions.next"].chords[0], true), "ctrl+tab");
+  assert.equal(resolveChord(byId["app.sessions.next"].chords[0], false), "ctrl+tab");
+  assert.equal(resolveChord(byId["app.sessions.previous"].chords[0], true), "ctrl+shift+tab");
+  assert.equal(resolveChord(byId["app.sessions.previous"].chords[0], false), "ctrl+shift+tab");
+  assert.equal(resolveChord(byId["app.session.new"].chords[0], true), "meta+n");
+  assert.equal(formatChord(byId["app.sessions.next"].chords[0], true), "⌃⇥");
+  assert.equal(formatChord(byId["app.sessions.previous"].chords[0], true), "⌃⇧⇥");
+  assert.equal(formatChord(byId["app.sessions.next"].chords[0], false), "Ctrl + Tab");
+  assert.equal(formatChord(byId["app.sessions.previous"].chords[0], false), "Ctrl + Shift + Tab");
+});

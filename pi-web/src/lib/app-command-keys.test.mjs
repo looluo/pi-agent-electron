@@ -214,3 +214,72 @@ test("letters come from event.code so CapsLock and non-Latin layouts still match
     "app.session.new",
   );
 });
+
+test("session switching matches literal Ctrl on macOS while mod+n still matches Meta", () => {
+  assert.equal(
+    appCommandForKeyEvent({
+      key: "Tab",
+      code: "Tab",
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+    }, true),
+    "app.sessions.next",
+  );
+  assert.equal(
+    appCommandForKeyEvent({
+      key: "Tab",
+      code: "Tab",
+      ctrlKey: false,
+      metaKey: true,
+      altKey: false,
+      shiftKey: false,
+    }, true),
+    null,
+  );
+  assert.equal(
+    appCommandForKeyEvent({
+      key: "Tab",
+      code: "Tab",
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: true,
+    }, true),
+    "app.sessions.previous",
+  );
+  assert.equal(
+    appCommandForKeyEvent({
+      key: "Tab",
+      code: "Tab",
+      ctrlKey: false,
+      metaKey: true,
+      altKey: false,
+      shiftKey: true,
+    }, true),
+    null,
+  );
+  assert.equal(
+    appCommandForKeyEvent({
+      key: "n",
+      code: "KeyN",
+      ctrlKey: false,
+      metaKey: true,
+      altKey: false,
+      shiftKey: false,
+    }, true),
+    "app.session.new",
+  );
+  assert.equal(
+    appCommandForKeyEvent({
+      key: "n",
+      code: "KeyN",
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+    }, true),
+    null,
+  );
+});
