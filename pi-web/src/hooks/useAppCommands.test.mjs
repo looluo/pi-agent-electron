@@ -22,9 +22,13 @@ function keydown(overrides = {}) {
     keyCode: 0,
     repeat: false,
     defaultPrevented: false,
+    propagationStopped: false,
     target: { closest: () => null },
     preventDefault() {
       this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.propagationStopped = true;
     },
     ...overrides,
   };
@@ -88,17 +92,20 @@ test("handleAppCommandKeyDown runs the command and prevents default only when ha
   assert.equal(handleAppCommandKeyDown(okEvent, false), true);
   assert.equal(handled, 1);
   assert.equal(okEvent.defaultPrevented, true);
+  assert.equal(okEvent.propagationStopped, true);
 
   allow = false;
   const declinedEvent = keydown();
   assert.equal(handleAppCommandKeyDown(declinedEvent, false), false);
   assert.equal(handled, 1);
   assert.equal(declinedEvent.defaultPrevented, false);
+  assert.equal(declinedEvent.propagationStopped, false);
 
   // Command with no registered handler leaves event untouched.
   const unregistered = keydown({ key: "k", code: "KeyK" });
   assert.equal(handleAppCommandKeyDown(unregistered, false), false);
   assert.equal(unregistered.defaultPrevented, false);
+  assert.equal(unregistered.propagationStopped, false);
 });
 
 test("handleAppCommandKeyDown skips defaultPrevented events and targets inside [aria-modal='true']", (t) => {

@@ -37,6 +37,7 @@ export interface AppCommandKeyDownEvent extends KeyboardEventLike {
   defaultPrevented: boolean;
   target: EventTarget | null;
   preventDefault(): void;
+  stopPropagation?(): void;
 }
 
 function isInsideModal(target: EventTarget | null): boolean {
@@ -55,6 +56,7 @@ export function handleAppCommandKeyDown(event: AppCommandKeyDownEvent, mac: bool
   if (!commandId) return false;
   if (!dispatchAppCommand(commandId)) return false;
   event.preventDefault();
+  event.stopPropagation?.();
   return true;
 }
 
@@ -88,12 +90,12 @@ export function useAppCommands(): void {
     const onKeyDown = (event: KeyboardEvent): void => {
       handleAppCommandKeyDown(event, mac);
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     const unsubscribeMenu = window.pi?.onMenuCommand?.((id) => {
       dispatchAppCommand(id);
     });
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       unsubscribeMenu?.();
     };
   }, []);
