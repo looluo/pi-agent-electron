@@ -101,7 +101,6 @@ test("handleAppCommandKeyDown runs the command and prevents default only when ha
   assert.equal(declinedEvent.defaultPrevented, false);
   assert.equal(declinedEvent.propagationStopped, false);
 
-  // Command with no registered handler leaves event untouched.
   const unregistered = keydown({ key: "k", code: "KeyK" });
   assert.equal(handleAppCommandKeyDown(unregistered, false), false);
   assert.equal(unregistered.defaultPrevented, false);
@@ -201,7 +200,6 @@ test("handleAppCommandKeyDown restricts .xterm and [data-terminal-input] targets
     }
   }
 
-  // Non-Element target (e.g., Text node) whose parentElement sits inside a terminal is also gated.
   calls.length = 0;
   const textNodeEvent = keydown({
     key: "b",
@@ -214,7 +212,6 @@ test("handleAppCommandKeyDown restricts .xterm and [data-terminal-input] targets
   assert.equal(textNodeEvent.defaultPrevented, false);
   assert.equal(textNodeEvent.propagationStopped, false);
 
-  // Outside terminal targets, every command runs as before.
   for (const [id, keyInit] of [...OVER_TERMINAL_CASES, ...NON_TERMINAL_CASES]) {
     calls.length = 0;
     const event = keydown({ ...keyInit, target: { closest: () => null } });

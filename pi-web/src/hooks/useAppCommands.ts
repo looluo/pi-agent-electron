@@ -64,12 +64,6 @@ function isInsideTerminal(target: EventTarget | null): boolean {
   return Boolean(element?.closest?.(".xterm") || element?.closest?.("[data-terminal-input]"));
 }
 
-/**
- * Dispatches app commands from the window capture listener before xterm consumes Ctrl keys.
- * When the event target sits inside `.xterm` or `[data-terminal-input]`, only commands marked
- * `overTerminal` run; all other chords return false untouched so the terminal receives them.
- * Events already default-prevented or targeting elements inside `[aria-modal='true']` are skipped.
- */
 export function handleAppCommandKeyDown(event: AppCommandKeyDownEvent, mac: boolean): boolean {
   if (event.defaultPrevented || isInsideModal(event.target)) return false;
   const commandId = appCommandForKeyEvent(event, mac);
@@ -111,12 +105,12 @@ export function useAppCommands(): void {
     const onKeyDown = (event: KeyboardEvent): void => {
       handleAppCommandKeyDown(event, mac);
     };
-    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown, { capture: true });
     const unsubscribeMenu = window.pi?.onMenuCommand?.((id) => {
       dispatchAppCommand(id);
     });
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
       unsubscribeMenu?.();
     };
   }, []);

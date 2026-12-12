@@ -15,12 +15,9 @@ export type AppCommandId =
 
 export interface AppCommand {
   id: AppCommandId;
-  /** Chords in pi's keybindings syntax. `mod` is Cmd on macOS and Ctrl elsewhere. */
   chords: readonly string[];
-  /** i18n key of the command name, shown in the menu and in the shortcuts dialog. */
   label: MessageKey;
   menu: "file" | "help" | "none";
-  /** Run even when focus is inside a terminal or custom-UI terminal key input. */
   overTerminal?: true;
 }
 

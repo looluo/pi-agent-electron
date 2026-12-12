@@ -53,149 +53,165 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
   });
 
   try {
-    // Wait for fixture sessions to load in the sidebar.
     const rowAlpha = page.getByText(SESSION_ONE_TEXT).first();
     const rowBeta = page.getByText(SESSION_TWO_TEXT).first();
-    await expect(rowAlpha).toBeVisible({ timeout: 20_000 });
-    await expect(rowBeta).toBeVisible({ timeout: 20_000 });
+    await test.step("the fixture sessions are listed", async () => {
+      await expect(rowAlpha).toBeVisible({ timeout: 20_000 });
+      await expect(rowBeta).toBeVisible({ timeout: 20_000 });
+    });
 
-    // Inspect the live application menu and userData override from main.
-    const menuInfo = await app.evaluate(({ app: electronApp, Menu }) => {
-      const menu = Menu.getApplicationMenu();
-      const collect = (items: Electron.MenuItem[]): Array<{
-        id: string;
-        label: string;
-        role?: string;
-        accelerator?: string;
-        registerAccelerator?: boolean;
-      }> => {
-        const out: Array<{
+    await test.step("the Chromium profile is the isolated one and the menu registers no window-level accelerator", async () => {
+      const menuInfo = await app.evaluate(({ app: electronApp, Menu }) => {
+        const menu = Menu.getApplicationMenu();
+        const collect = (items: Electron.MenuItem[]): Array<{
           id: string;
           label: string;
           role?: string;
           accelerator?: string;
           registerAccelerator?: boolean;
-        }> = [];
-        for (const item of items) {
-          out.push({
-            id: item.id,
-            label: item.label,
-            role: item.role,
-            accelerator: item.accelerator,
-            registerAccelerator: item.registerAccelerator,
-          });
-          if (item.submenu) out.push(...collect(item.submenu.items));
-        }
-        return out;
-      };
-      return {
-        userData: electronApp.getPath("userData"),
-        items: menu ? collect(menu.items) : [],
-      };
+        }> => {
+          const out: Array<{
+            id: string;
+            label: string;
+            role?: string;
+            accelerator?: string;
+            registerAccelerator?: boolean;
+          }> = [];
+          for (const item of items) {
+            out.push({
+              id: item.id,
+              label: item.label,
+              role: item.role,
+              accelerator: item.accelerator,
+              registerAccelerator: item.registerAccelerator,
+            });
+            if (item.submenu) out.push(...collect(item.submenu.items));
+          }
+          return out;
+        };
+        return {
+          userData: electronApp.getPath("userData"),
+          items: menu ? collect(menu.items) : [],
+        };
+      });
+
+      expect(menuInfo.userData).toBe(userDataDir);
+      expect(menuInfo.items.some((item) => item.role?.toLowerCase() === "close")).toBe(false);
+
+      const exitItem = menuInfo.items.find((item) => item.role?.toLowerCase() === "quit");
+      expect(exitItem).toBeDefined();
+      expect(exitItem?.accelerator || "").toBe("");
+
+      const newSessionItem = menuInfo.items.find((item) => item.id === "app.session.new");
+      expect(newSessionItem).toBeDefined();
+      expect(newSessionItem?.accelerator).toMatch(/^(CmdOrCtrl|Ctrl)\+N$/);
+      expect(newSessionItem?.registerAccelerator).toBe(false);
     });
 
-    expect(menuInfo.userData).toBe(userDataDir);
-    expect(menuInfo.items.some((item) => item.role?.toLowerCase() === "close")).toBe(false);
-
-    const exitItem = menuInfo.items.find((item) => item.role?.toLowerCase() === "quit");
-    expect(exitItem).toBeDefined();
-    expect(exitItem?.accelerator || "").toBe("");
-
-    const newSessionItem = menuInfo.items.find((item) => item.id === "app.session.new");
-    expect(newSessionItem).toBeDefined();
-    expect(newSessionItem?.accelerator).toMatch(/^(CmdOrCtrl|Ctrl)\+N$/);
-    expect(newSessionItem?.registerAccelerator).toBe(false);
-
-    // Select a session, then invoke File > New Session click() from main and verify a new session opens.
-    await rowAlpha.click();
     const alphaMessage = page.locator("p", { hasText: SESSION_ONE_TEXT });
     const betaMessage = page.locator("p", { hasText: SESSION_TWO_TEXT });
-    await expect(alphaMessage).toBeVisible({ timeout: 15_000 });
+    await test.step("File > New Session, clicked in the main process, opens a new session in the renderer", async () => {
+      await rowAlpha.click();
+      await expect(alphaMessage).toBeVisible({ timeout: 15_000 });
 
-    await app.evaluate(({ Menu }) => {
-      const item = Menu.getApplicationMenu()?.getMenuItemById("app.session.new");
-      if (!item) throw new Error("app.session.new menu item not found");
-      item.click();
+      await app.evaluate(({ Menu }) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById("app.session.new");
+        if (!item) throw new Error("app.session.new menu item not found");
+        item.click();
+      });
+      await expect(alphaMessage).toHaveCount(0, { timeout: 10_000 });
     });
-    await expect(alphaMessage).toHaveCount(0, { timeout: 10_000 });
 
-    // Select session beta, then Ctrl+Tab switches to session alpha (and wraps back).
-    await rowBeta.click();
-    await expect(betaMessage).toBeVisible({ timeout: 15_000 });
-    await page.keyboard.press("Control+Tab");
-    await expect(alphaMessage).toBeVisible({ timeout: 15_000 });
-    await page.keyboard.press("Control+Shift+Tab");
-    await expect(betaMessage).toBeVisible({ timeout: 15_000 });
+    await test.step("Ctrl+Tab and Ctrl+Shift+Tab switch sessions", async () => {
+      await rowBeta.click();
+      await expect(betaMessage).toBeVisible({ timeout: 15_000 });
+      await page.keyboard.press("Control+Tab");
+      await expect(alphaMessage).toBeVisible({ timeout: 15_000 });
+      await page.keyboard.press("Control+Shift+Tab");
+      await expect(betaMessage).toBeVisible({ timeout: 15_000 });
+    });
 
-    // Ctrl+K toggles sidebar search.
-    const searchInput = page.locator("#session-search-input");
-    await expect(searchInput).toHaveCount(0);
-    await page.keyboard.press("Control+k");
-    await expect(searchInput).toBeVisible({ timeout: 5_000 });
-    await page.keyboard.press("Control+k");
-    await expect(searchInput).toHaveCount(0, { timeout: 5_000 });
+    await test.step("Ctrl+K toggles the session search", async () => {
+      const searchInput = page.locator("#session-search-input");
+      await expect(searchInput).toHaveCount(0);
+      await page.keyboard.press("Control+k");
+      await expect(searchInput).toBeVisible({ timeout: 5_000 });
+      await page.keyboard.press("Control+k");
+      await expect(searchInput).toHaveCount(0, { timeout: 5_000 });
+    });
 
-    // Ctrl+B toggles the sidebar.
     const sidebarToggle = page.locator('button[aria-controls="session-sidebar"]').first();
-    const initialSidebarExpanded = await sidebarToggle.getAttribute("aria-expanded");
-    expect(initialSidebarExpanded).toBe("true");
-    await page.keyboard.press("Control+b");
-    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false", { timeout: 5_000 });
-    await page.keyboard.press("Control+b");
-    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
+    await test.step("Ctrl+B toggles the sidebar", async () => {
+      const initialSidebarExpanded = await sidebarToggle.getAttribute("aria-expanded");
+      expect(initialSidebarExpanded).toBe("true");
+      await page.keyboard.press("Control+b");
+      await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false", { timeout: 5_000 });
+      await page.keyboard.press("Control+b");
+      await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
+    });
 
-    // Ctrl+/ opens the keyboard shortcuts dialog and Escape closes it.
-    const shortcutsDialog = page.locator('[role="dialog"][aria-modal="true"]');
-    await expect(shortcutsDialog).toHaveCount(0);
-    await page.keyboard.press("Control+Slash");
-    await expect(shortcutsDialog).toBeVisible({ timeout: 5_000 });
-    await expect(shortcutsDialog).toContainText("Ctrl + N");
-    await expect(shortcutsDialog).toContainText("Ctrl + /");
-    await page.keyboard.press("Escape");
-    await expect(shortcutsDialog).toHaveCount(0, { timeout: 5_000 });
+    await test.step("Ctrl+/ opens the shortcuts dialog and Escape closes it", async () => {
+      const shortcutsDialog = page.locator('[role="dialog"][aria-modal="true"]');
+      await expect(shortcutsDialog).toHaveCount(0);
+      await page.keyboard.press("Control+Slash");
+      await expect(shortcutsDialog).toBeVisible({ timeout: 5_000 });
+      await expect(shortcutsDialog).toContainText("Ctrl + N");
+      await expect(shortcutsDialog).toContainText("Ctrl + /");
+      await page.keyboard.press("Escape");
+      await expect(shortcutsDialog).toHaveCount(0, { timeout: 5_000 });
+    });
 
-    // Ctrl+` opens a terminal tab, toggles the panel closed and back open, and Ctrl+W closes the tab.
     const rightPanel = page.locator("#file-panel");
-    await expect(rightPanel).toHaveClass(/right-panel-closed/);
-    await page.keyboard.press("Control+Backquote");
-    await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 10_000 });
     const terminalSection = page.locator("section.terminal-panel");
-    await expect(terminalSection).toBeVisible({ timeout: 10_000 });
+    await test.step("Ctrl+` opens a terminal tab in the right panel", async () => {
+      await expect(rightPanel).toHaveClass(/right-panel-closed/);
+      await page.keyboard.press("Control+Backquote");
+      await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 10_000 });
+      await expect(terminalSection).toBeVisible({ timeout: 10_000 });
+    });
 
-    // While the terminal tab is open and focused, Ctrl+B reaches the terminal instead of toggling the sidebar.
-    const terminalInput = terminalSection.locator(".xterm .xterm-helper-textarea");
-    await expect(terminalInput).toBeFocused({ timeout: 10_000 });
-    await page.keyboard.press("Control+b");
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-    );
-    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    await test.step("a focused terminal keeps every key that no command overrides", async () => {
+      const terminalInput = terminalSection.locator(".xterm .xterm-helper-textarea");
+      await expect(terminalInput).toBeFocused({ timeout: 10_000 });
+      await page.keyboard.press("Control+b");
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+      await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    });
 
-    await page.keyboard.press("Control+Backquote");
-    await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
-    await page.keyboard.press("Control+Backquote");
-    await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
+    await test.step("Ctrl+` closes the panel and opens it again while the terminal has focus", async () => {
+      await page.keyboard.press("Control+Backquote");
+      await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
+      await page.keyboard.press("Control+Backquote");
+      await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
+    });
 
-    await page.keyboard.press("Control+w");
-    await expect(terminalSection).toHaveCount(0, { timeout: 10_000 });
-    await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 10_000 });
+    await test.step("Ctrl+W closes the terminal tab, and the panel with it", async () => {
+      await page.keyboard.press("Control+w");
+      await expect(terminalSection).toHaveCount(0, { timeout: 10_000 });
+      await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 10_000 });
+    });
 
-    // Ctrl+Shift+E opens the empty right panel, and Ctrl+W closes it.
-    await page.keyboard.press("Control+Shift+E");
-    await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
-    await page.keyboard.press("Control+w");
-    await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
+    await test.step("Ctrl+W closes an open panel that has no tab", async () => {
+      await page.keyboard.press("Control+Shift+E");
+      await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
+      await page.keyboard.press("Control+w");
+      await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
+    });
 
-    // Ctrl+Shift+E toggles the right panel open and closed.
-    await page.keyboard.press("Control+Shift+E");
-    await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
-    await page.keyboard.press("Control+Shift+E");
-    await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
+    await test.step("Ctrl+Shift+E toggles the right panel", async () => {
+      await page.keyboard.press("Control+Shift+E");
+      await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
+      await page.keyboard.press("Control+Shift+E");
+      await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
+    });
 
-    // Window is still open after all shortcut operations (Ctrl+W did not close it).
-    expect(page.isClosed()).toBe(false);
-    const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
-    expect(windowCount).toBe(1);
+    await test.step("the window is still open", async () => {
+      expect(page.isClosed()).toBe(false);
+      const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      expect(windowCount).toBe(1);
+    });
   } finally {
     await app.close();
   }

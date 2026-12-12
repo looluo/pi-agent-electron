@@ -61,13 +61,10 @@ test("every chord in APP_COMMANDS matches its keydown event on Windows and macOS
 });
 
 test("primary modifier is platform-specific and rejects mixed Ctrl+Meta", () => {
-  // Meta+N does not match on Windows; Ctrl+N does not match on macOS.
   assert.equal(appCommandForKeyEvent(keyEventForChord("mod+n", true), false), null);
   assert.equal(appCommandForKeyEvent(keyEventForChord("mod+n", false), true), null);
-  // Both Ctrl and Meta pressed together never match.
   assert.equal(appCommandForKeyEvent(keyEventForChord("mod+n", false, { metaKey: true }), false), null);
   assert.equal(appCommandForKeyEvent(keyEventForChord("mod+n", true, { ctrlKey: true }), true), null);
-  // ctrl+` stays Ctrl on macOS, not Cmd.
   assert.equal(appCommandForKeyEvent(keyEventForChord("ctrl+`", true), true), "app.terminal.toggle");
   assert.equal(appCommandForKeyEvent(keyEventForChord("ctrl+`", true, { ctrlKey: false, metaKey: true }), true), null);
 });
@@ -130,7 +127,6 @@ test("composition, keyCode 229, and repeat events return null", () => {
 });
 
 test("shift is ignored for punctuation like mod+/ and exact for letters and Tab", () => {
-  // Shift+Slash or German Shift+7 producing "/".
   assert.equal(
     appCommandForKeyEvent({
       key: "/",
@@ -153,7 +149,6 @@ test("shift is ignored for punctuation like mod+/ and exact for letters and Tab"
     }, false),
     "app.shortcuts.show",
   );
-  // Shift on a letter without shift in chord must not match.
   assert.equal(
     appCommandForKeyEvent({
       key: "N",
@@ -165,7 +160,6 @@ test("shift is ignored for punctuation like mod+/ and exact for letters and Tab"
     }, false),
     null,
   );
-  // Tab distinguishes shifted vs unshifted.
   assert.equal(
     appCommandForKeyEvent({
       key: "Tab",
