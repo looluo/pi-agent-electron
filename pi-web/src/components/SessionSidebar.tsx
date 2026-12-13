@@ -114,7 +114,9 @@ import {
   UNREAD_SESSIONS_STORAGE_KEY,
 } from "@/lib/unread-markers";
 import { isPageAttended, subscribePageAttention } from "@/lib/user-attention";
+import { adjacentSessionRow } from "@/lib/app-session-step";
 import { useFilesPlacement } from "@/hooks/useFilesPlacement";
+import { useAppCommand } from "@/hooks/useAppCommands";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile, useTouchRows } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
@@ -2563,6 +2565,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // sessions' search alone; the files section's header has the files'.
   const sessionsShown = stacked || sidebarTab === "sessions";
   const searchesFiles = !stacked && sidebarTab === "files" && explorerCwd !== null;
+  const stepSession = (delta: 1 | -1) => {
+    const next = adjacentSessionRow(
+      visibleRows.filter((row): row is SessionRow => row.kind === "session"),
+      selectedSessionId,
+      delta,
+    );
+    if (!next) return false;
+    handleSelectSessionFromList(next.family.root);
+  };
+  useAppCommand("app.sessions.search", () => { searchButtonRef.current?.click(); });
+  useAppCommand("app.sessions.next", () => stepSession(1));
+  useAppCommand("app.sessions.previous", () => stepSession(-1));
   // Sort by date is pressed while the recent list is in view: not on the
   // files tab, nor under the archive view.
   const listModePressed = listMode === "recent" && sessionsShown && !archiveView;

@@ -4,6 +4,7 @@ import type { MessageKey } from "@/lib/i18n/types";
 import { lazy, Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ComponentType, type RefObject } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { useAppCommand, useAppCommands } from "@/hooks/useAppCommands";
 import { OpenSessionContext } from "./open-session-context";
 import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
@@ -18,6 +19,7 @@ import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, updateKeptFileTabIds, type ParkedFileWorkspace } from "./file-tab-state";
 import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import type { ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { AgentMiniStrip } from "./AgentMiniStrip";
@@ -1602,6 +1604,52 @@ export function AppShell() {
     setActiveFileTabId((cur) => (cur === tabId ? next : cur));
     if (!next) handleRightPanelClose();
   }, [terminalTabs, longLivedUiFeed, panelStripIds, fileTabs, handleRightPanelClose, translate]);
+
+  const terminalCwd = activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null;
+  useAppCommands();
+  useAppCommand("app.session.new", useCallback(() => {
+    if (!activeCwd) return false;
+    if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, activeCwd);
+  }, [activeCwd, handleNewSession]));
+  useAppCommand("app.sidebar.toggle", useCallback(() => {
+    if (isMobile) return false;
+    handleSidebarToggle();
+  }, [isMobile, handleSidebarToggle]));
+  useAppCommand("app.panel.toggle", useCallback(() => {
+    if (isMobile) return false;
+    handleRightPanelToggle();
+  }, [isMobile, handleRightPanelToggle]));
+  useAppCommand("app.terminal.toggle", useCallback(() => {
+    if (isMobile || !terminalCwd) return false;
+    const existing = terminalTabs.find((tab) => tab.cwd === terminalCwd);
+    if (existing) {
+      if (rightPanelOpen && activeFileTabId === existing.id) {
+        handleRightPanelClose();
+      } else {
+        setActiveFileTabId(existing.id);
+        setRightPanelOpen(true);
+      }
+      return;
+    }
+    handleOpenTerminal(terminalCwd);
+  }, [isMobile, terminalCwd, terminalTabs, rightPanelOpen, activeFileTabId, handleRightPanelClose, handleOpenTerminal]));
+  useAppCommand("app.tab.close", useCallback(() => {
+    if (isMobile || !rightPanelOpen) return false;
+    if (activeFileTabId && panelStripIds.includes(activeFileTabId)) {
+      handleCloseFileTab(activeFileTabId);
+    } else {
+      handleRightPanelClose();
+    }
+  }, [isMobile, rightPanelOpen, activeFileTabId, panelStripIds, handleCloseFileTab, handleRightPanelClose]));
+  useAppCommand("app.settings.open", useCallback(() => {
+    if (isMobile) return false;
+    openSettingsSection("general");
+  }, [isMobile, openSettingsSection]));
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useAppCommand(
+    "app.shortcuts.show",
+    shortcutsOpen || isMobile ? null : () => setShortcutsOpen(true),
+  );
 
   // An extension's ctx.shutdown() ended the session's runtime, as pi quits: leave it the
   // way a deleted session is left (the refreshed list shows whether its file remains).
@@ -3218,6 +3266,9 @@ export function AppShell() {
         onOpenTrustDialog={openProjectTrustDialog}
         onProjectTrustChanged={handleProjectTrustChanged}
       />
+    )}
+    {shortcutsOpen && (
+      <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />
     )}
     {/* After Settings, so it opens above it (z-index 1100 over 1000) when Settings › MCP asks for it. */}
     {projectTrustDialogOpen && projectTrustCwd && (
