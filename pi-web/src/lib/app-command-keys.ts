@@ -57,6 +57,22 @@ function buildPlatformTable(mac: boolean): readonly ParsedChord[] {
 const WINDOWS_CHORDS = buildPlatformTable(false);
 const MAC_CHORDS = buildPlatformTable(true);
 
+// A punctuation key by its physical code, so an IME that reports the key as Process or converts it to a
+// full-width character does not hide the chord.
+const PUNCTUATION_CODES: Readonly<Record<string, string>> = {
+  Backquote: "`",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Minus: "-",
+  Equal: "=",
+  Semicolon: ";",
+  Quote: "'",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+};
+
 function codeLetter(code: string | null | undefined): string | null {
   if (!code) return null;
   const match = /^Key([A-Z])$/.exec(code);
@@ -87,13 +103,17 @@ function matchesChord(event: KeyboardEventLike, chord: ParsedChord): boolean {
     if (event.shiftKey !== chord.shift) return false;
     return event.key.toLowerCase() === "tab";
   }
-  return event.key.toLowerCase() === chord.key;
+  return (PUNCTUATION_CODES[event.code ?? ""] ?? event.key.toLowerCase()) === chord.key;
 }
 
 export function appCommandForKeyEvent(event: KeyboardEventLike, mac: boolean): AppCommandId | null {
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
+  if (event.isComposing || event.repeat) return null;
+  // keyCode 229 means an IME handled the key. Its physical code still names a punctuation key, so a Ctrl
+  // chord on one survives; letters and Tab wait until the IME is done.
+  const imeHandled = event.keyCode === 229;
   const table = mac ? MAC_CHORDS : WINDOWS_CHORDS;
   for (const chord of table) {
+    if (imeHandled && chord.keyKind !== "other") continue;
     if (matchesChord(event, chord)) return chord.id;
   }
   return null;
