@@ -177,6 +177,30 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(picker).toHaveCount(0, { timeout: 5_000 });
     });
 
+    await test.step("Ctrl+, opens Settings, as does the same key reported by an IME and the File menu item", async () => {
+      const modal = page.locator('[role="dialog"][aria-modal="true"]');
+      await page.keyboard.press("Control+,");
+      await modal.waitFor({ state: "visible", timeout: 5_000 });
+      await expect(modal).not.toContainText("Ctrl + Shift + M");
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached", timeout: 5_000 });
+
+      await page.locator("textarea").first().focus();
+      await page.evaluate(() => {
+        document.querySelector("textarea")?.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "Process", code: "Comma", keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true,
+        }));
+      });
+      await modal.waitFor({ state: "visible", timeout: 5_000 });
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached", timeout: 5_000 });
+
+      await app.evaluate(({ Menu }) => { Menu.getApplicationMenu().getMenuItemById("app.settings.open").click(); });
+      await modal.waitFor({ state: "visible", timeout: 5_000 });
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached", timeout: 5_000 });
+    });
+
     await test.step("Ctrl+/ opens the shortcuts dialog, menu clicks are blocked while it is open, and Escape unblocks them", async () => {
       const shortcutsDialog = page.locator('[role="dialog"][aria-modal="true"]');
       await expect(shortcutsDialog).toHaveCount(0);

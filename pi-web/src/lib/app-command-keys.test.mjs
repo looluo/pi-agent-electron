@@ -126,6 +126,20 @@ test("composition, keyCode 229, and repeat events return null", () => {
   assert.equal(appCommandForKeyEvent({ ...base, repeat: true }, false), null);
 });
 
+test("a punctuation key an IME handled still matches through its physical code", () => {
+  const handled = { key: "Process", code: "Comma", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, keyCode: 229, isComposing: false };
+  assert.equal(appCommandForKeyEvent(handled, false), "app.settings.open");
+  assert.equal(appCommandForKeyEvent({ ...handled, key: "，", keyCode: 0 }, false), "app.settings.open");
+  assert.equal(appCommandForKeyEvent({ ...handled, key: "、", code: "Slash" }, false), "app.shortcuts.show");
+  assert.equal(appCommandForKeyEvent({ ...handled, key: "Process", code: "Backquote" }, true), "app.terminal.toggle");
+});
+
+test("an IME-handled key stays guarded without a modifier and during composition", () => {
+  const handled = { key: "Process", code: "Comma", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, keyCode: 229, isComposing: false };
+  assert.equal(appCommandForKeyEvent(handled, false), null);
+  assert.equal(appCommandForKeyEvent({ ...handled, ctrlKey: true, isComposing: true }, false), null);
+});
+
 test("shift is ignored for punctuation like mod+/ and exact for letters and Tab", () => {
   assert.equal(
     appCommandForKeyEvent({
