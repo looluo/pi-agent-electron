@@ -111,3 +111,15 @@ test("session switching uses literal ctrl on macOS while new session keeps meta"
   assert.equal(formatChord(byId["app.sessions.next"].chords[0], false), "Ctrl + Tab");
   assert.equal(formatChord(byId["app.sessions.previous"].chords[0], false), "Ctrl + Shift + Tab");
 });
+
+test("Settings also opens on Ctrl+Shift+Comma, for machines where another program consumes Ctrl+Comma", () => {
+  const settings = APP_COMMANDS.find((cmd) => cmd.id === "app.settings.open");
+  assert.deepEqual([...settings.chords], ["mod+,", "mod+shift+,"]);
+  assert.equal(chordToAccelerator(settings.chords[0]), "CmdOrCtrl+,");
+  assert.equal(formatChord(settings.chords[1], false), "Ctrl + Shift + ,");
+  assert.equal(formatChord(settings.chords[1], true), "⌘⇧,");
+  for (const mac of [false, true]) {
+    const resolved = APP_COMMANDS.flatMap((cmd) => [...cmd.chords].map((chord) => `${cmd.id === "app.settings.open" ? "" : cmd.id}|${resolveChord(chord, mac)}`));
+    assert.equal(new Set(resolved).size, resolved.length, `chords stay distinct per command (mac=${mac})`);
+  }
+});

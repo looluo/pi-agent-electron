@@ -199,6 +199,11 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await modal.waitFor({ state: "visible", timeout: 5_000 });
       await page.keyboard.press("Escape");
       await modal.waitFor({ state: "detached", timeout: 5_000 });
+
+      await page.keyboard.press("Control+Shift+Comma");
+      await modal.waitFor({ state: "visible", timeout: 5_000 });
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached", timeout: 5_000 });
     });
 
     await test.step("Ctrl+/ opens the shortcuts dialog, menu clicks are blocked while it is open, and Escape unblocks them", async () => {
@@ -209,6 +214,7 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(shortcutsDialog).toBeVisible({ timeout: 5_000 });
       await expect(shortcutsDialog).toContainText("Ctrl + N");
       await expect(shortcutsDialog).toContainText("Ctrl + /");
+      await expect(shortcutsDialog).toContainText("Ctrl + Shift + ,");
 
       await app.evaluate(({ Menu }) => {
         const item = Menu.getApplicationMenu()?.getMenuItemById("app.session.new");
