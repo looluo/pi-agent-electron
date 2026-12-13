@@ -142,11 +142,19 @@ test("handleAppCommandKeyDown respects platform modifier", (t) => {
   assert.equal(count, 1);
 });
 
-test("isMacPlatform checks userAgentData.platform then platform", () => {
+test("isMacPlatform checks userAgentData.platform then platform", (t) => {
   assert.equal(isMacPlatform({ userAgentData: { platform: "macOS" }, platform: "Win32" }), true);
   assert.equal(isMacPlatform({ userAgentData: { platform: "Windows" }, platform: "MacIntel" }), false);
   assert.equal(isMacPlatform({ platform: "MacIntel" }), true);
   assert.equal(isMacPlatform({ platform: "Win32" }), false);
+  // `undefined` selects the default parameter, which falls back to the global
+  // navigator that Node >= 21 ships ("MacIntel" on macOS); remove it to model
+  // an environment without one.
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  delete globalThis.navigator;
+  t.after(() => {
+    if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+  });
   assert.equal(isMacPlatform(undefined), false);
 });
 
