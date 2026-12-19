@@ -8,6 +8,8 @@ export default [
       ".next/**",
       "pi-web/src/public/**",
       "tests/.artifacts/**",
+      // The Claude desktop app keeps this repo's git worktrees in here.
+      ".claude/worktrees/**",
     ],
   },
   {
