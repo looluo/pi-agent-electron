@@ -22,6 +22,8 @@ npm run package:dir      # portable directory at release/win-unpacked/
 npm run dev        # electron-vite dev (renderer HMR at :5173)
 npm run typecheck  # renderer + electron tsconfigs
 npm test           # node:test suites under pi-web/src
+bash scripts/check.sh  # what "done" means: dependencies in sync, then typecheck, lint, unit tests, build
+npm run test:e2e       # launches the built app with your real pi credentials
 ```
 
 ## Layout
