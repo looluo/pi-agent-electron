@@ -8,7 +8,13 @@ test("code font renders equal-width Latin glyphs in light and dark themes", asyn
   const directory = mkdtempSync(join(tmpdir(), "pi-monospace-e2e-"));
   const app = await _electron.launch({
     args: [MAIN_JS, `--user-data-dir=${join(directory, "profile")}`],
-    env: { ...process.env, NODE_ENV: "production", PI_CODING_AGENT_DIR: join(directory, "agent") },
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PI_CODING_AGENT_DIR: join(directory, "agent"),
+      // What keeps the profile in this directory: Electron goes by the variable, not --user-data-dir.
+      PI_WEB_USER_DATA_DIR: join(directory, "profile"),
+    },
   });
   try {
     const page = await app.firstWindow();

@@ -26,6 +26,8 @@ export default async function setup(): Promise<() => void> {
     mkdirSync(agentDir, { mode: 0o700 });
     // Copy installed packages too: discovering extension providers must not
     // reinstall them from the network on the first test. No sessions are copied.
+    // auth.json and models.json are also what the live-model specs go by when
+    // they decide whether to run (skipWithoutCredentials in helpers.ts).
     for (const name of ["auth.json", "models.json", "settings.json", "npm"]) {
       const path = join(source, name);
       if (existsSync(path)) cpSync(path, join(agentDir, name), { recursive: true, mode: constants.COPYFILE_FICLONE });
