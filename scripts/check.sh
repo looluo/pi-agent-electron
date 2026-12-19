@@ -42,8 +42,6 @@ try {
 EOF
 }
 
-tracked_deps_clean() { git diff --quiet -- package.json package-lock.json 2>/dev/null; }
-
 # One line per check: pass with its evidence, or the last of its output.
 run() { # run <name> <command...>
   local name="$1" started=$SECONDS
@@ -67,16 +65,13 @@ if [ "$state" = "lockfile" ]; then
   exit 1
 fi
 if [ "$state" != "ok" ]; then
-  if tracked_deps_clean; then was_clean=1; else was_clean=0; fi
-  run deps npm install --no-audit --no-fund
+  # npm ci installs exactly the lockfile and never rewrites it, where npm
+  # install does: npm 10 drops the "libc" fields that npm 11 writes. It
+  # replaces node_modules, so a dev server that is running needs a restart.
+  run deps npm ci --no-audit --no-fund
   state=$(deps_state)
   if [ "$state" != "ok" ]; then
-    echo "FAIL  deps: node_modules still differs from package-lock.json after npm install"
-    exit 1
-  fi
-  # An install that rewrites the lockfile is a change for a person to review.
-  if [ "$was_clean" = 1 ] && ! tracked_deps_clean; then
-    echo "FAIL  deps: npm install rewrote package-lock.json. Review it and commit it."
+    echo "FAIL  deps: node_modules still differs from package-lock.json after npm ci"
     exit 1
   fi
 fi
