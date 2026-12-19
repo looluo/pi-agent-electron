@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createAgentHomeFixture, launchApp } from "./helpers";
 
 /**
@@ -19,6 +22,26 @@ const isWindows = process.platform === "win32";
 
 test.skip(isWindows, "launchd minimal-PATH launches are macOS-only; win32 GUI launches inherit the full registry PATH");
 
+/** A home folder of the test's own for the app to launch with, so that the default folder it
+ *  creates (~/pi-cwd/<date>) and what npm writes, its cache included, land in the test
+ *  directory instead of the developer's home. Returned as the environment that carries it. */
+function appHome(): { home: string; env: Record<string, string> } {
+  const home = join(process.env.PI_E2E_TEST_DIR!, "plugin-install-home");
+  mkdirSync(home, { recursive: true });
+  // A developer's home gives the app two things this one lacks:
+  //  - Shell init files. The repair's second layer asks the login shell (`$SHELL -ilc env`),
+  //    which is where a machine keeps the path to node when it is in none of the static tool
+  //    dirs (nvm, volta, CI's setup-node). Write into them the PATH this suite runs with.
+  //  - .npmrc, which names the registry the developer's network reaches (a mirror,
+  //    commonly). npm looks for it under HOME, so name the real one.
+  const env: Record<string, string> = { HOME: home };
+  const path = `export PATH='${(process.env.PATH ?? "").replaceAll("'", "'\\''")}'\n`;
+  for (const name of [".zprofile", ".bash_profile"]) writeFileSync(join(home, name), path);
+  const npmrc = join(homedir(), ".npmrc");
+  if (existsSync(npmrc)) env.npm_config_userconfig = npmrc;
+  return { home, env };
+}
+
 test("plugin install survives a launchd-like minimal PATH", async () => {
   const agentHome = await createAgentHomeFixture([
     JSON.stringify({
@@ -26,14 +49,18 @@ test("plugin install survives a launchd-like minimal PATH", async () => {
       message: { role: "user", content: [{ type: "text", text: "path fixture e2e" }] },
     }),
   ]);
+  const { home, env: homeEnv } = appHome();
   const { app, page } = await launchApp({
+    ...homeEnv,
     PI_CODING_AGENT_DIR: agentHome,
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin", // launchd default, no /opt/homebrew/bin
   });
 
   const cwd = (await page.evaluate("window.pi.defaultCwd()")) as { cwd: string };
-  // Today's ~/pi-cwd/<YYYYMMDD> (local date), the starter project's parent.
+  // Today's ~/pi-cwd/<YYYYMMDD> (local date), the starter project's parent, under the
+  // home the app was given.
   expect(cwd.cwd).toMatch(/pi-cwd[\\/]\d{8}$/);
+  expect(cwd.cwd.startsWith(home + "/")).toBe(true);
 
   // The default folder is selected like any other (upstream 433d09ea): the page
   // passes it through cwdValidate, which is what adds it to the file allow-list.

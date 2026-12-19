@@ -24,3 +24,18 @@ jobs:
           node-version: 22.19.0
           cache: npm
       - run: bash scripts/check.sh
+
+  # The E2E specs that need no credentials (the `e2e` project of playwright.config.ts; the
+  # three that send real prompts are not run). Electron opens real windows, so this needs a
+  # display, which the macOS runners have.
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:e2e -- --project=e2e

@@ -7,7 +7,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
 const { default: setup } = await jiti.import("../../../../tests/e2e/setup.ts");
-const { createAgentHomeFixture } = await jiti.import("../../../../tests/e2e/helpers.ts");
+const { createAgentHomeFixture, missingCredentialsReason } = await jiti.import("../../../../tests/e2e/helpers.ts");
 
 function sourceHome(t) {
   const directory = mkdtempSync(join(tmpdir(), "e2e-isolation-test-"));
@@ -83,4 +83,33 @@ test("session fixtures live in the agent home passed to Electron, not the runner
   const directory = process.env.PI_E2E_TEST_DIR;
   cleanup();
   assert.equal(existsSync(directory), false);
+});
+
+test("the live-model specs have no credentials to run on until the agent home holds a login or a provider", async (t) => {
+  let cleanup;
+  t.after(() => cleanup?.());
+  const source = sourceHome(t);
+  const reasonWith = async (files) => {
+    cleanup?.();
+    for (const name of ["auth.json", "models.json"]) rmSync(join(source, name), { force: true });
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(source, name), content);
+    cleanup = await setup();
+    return missingCredentialsReason();
+  };
+
+  // A fresh clone or a CI runner: nothing to copy.
+  assert.match(await reasonWith({}), /auth\.json.*models\.json/);
+  // pi leaves both files behind, empty, once the last login and provider are removed.
+  assert.notEqual(await reasonWith({ "auth.json": "{}", "models.json": "{}" }), null);
+  assert.notEqual(await reasonWith({ "auth.json": "{}", "models.json": '{"providers":{}}' }), null);
+  assert.equal(await reasonWith({ "auth.json": '{"fixture-provider":{"type":"api_key","key":"test-only"}}' }), null);
+  assert.equal(await reasonWith({ "models.json": '{"providers":{"fixture-provider":{}}}' }), null);
+  // Unreadable is not the same as absent: the spec runs, and the app says what is wrong.
+  assert.equal(await reasonWith({ "auth.json": "{not json" }), null);
+  // A run always has the agent home from setup. Without it nothing can be said, and a spec
+  // file that threw here could not be listed (`playwright test --list` runs no global setup).
+  const agentHome = process.env.PI_CODING_AGENT_DIR;
+  delete process.env.PI_CODING_AGENT_DIR;
+  assert.equal(missingCredentialsReason(), null);
+  process.env.PI_CODING_AGENT_DIR = agentHome;
 });

@@ -23,7 +23,7 @@ npm run dev        # electron-vite dev (renderer HMR at :5173)
 npm run typecheck  # renderer + electron tsconfigs
 npm test           # node:test suites under pi-web/src
 bash scripts/check.sh  # what "done" means: dependencies in sync, then typecheck, lint, unit tests, build
-npm run test:e2e       # launches the built app with your real pi credentials
+npm run test:e2e       # launches the built app; three specs send live prompts through your pi credentials, the rest needs none
 ```
 
 ## Layout

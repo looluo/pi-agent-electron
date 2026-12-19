@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { launchApp } from "./helpers";
+import { launchApp, skipWithoutCredentials } from "./helpers";
+
+skipWithoutCredentials();
 
 test("fork: branches at an entry and yields a new session id", async () => {
   const { app, page } = await launchApp();

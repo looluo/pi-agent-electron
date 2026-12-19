@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { launchApp } from "./helpers";
+import { launchApp, skipWithoutCredentials } from "./helpers";
+
+skipWithoutCredentials();
 
 test("a real tool call round-trips and is retrievable", async ({ }, testInfo) => {
   testInfo.setTimeout(180_000);

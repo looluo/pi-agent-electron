@@ -10,6 +10,12 @@ test("terminal: workspace PTY round-trips over typed IPC", async () => {
   const { app, page } = await launchApp();
   const cwd = process.env.E2E_CWD ?? process.cwd();
 
+  // The app opens a terminal only in a folder it is allowed to read: one a session ran in, or
+  // one that was selected. This run's agent home holds no session, so select it as the page
+  // does when a project is picked.
+  const selected = await page.evaluate((workdir: string) => window.pi.cwdValidate(workdir), cwd);
+  expect(selected.status).toBe(200);
+
   const result = await page.evaluate(async (workdir: string) => {
     const collected: string[] = [];
     const marker = `probe-${Date.now()}`;

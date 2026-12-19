@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { launchApp } from "./helpers";
+import { launchApp, skipWithoutCredentials } from "./helpers";
+
+skipWithoutCredentials();
 
 test("prompt → reply round trip through the real UI contract", async () => {
   const { app, page } = await launchApp();
