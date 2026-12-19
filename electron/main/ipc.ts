@@ -27,6 +27,7 @@ import {
   home,
   projectTrustGet,
   projectTrustPost,
+  starterProject,
   worktreesDelete,
   worktreesGet,
   worktreesPost,
@@ -220,6 +221,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle("pi:cwd:validate", (_e, cwd: string) => cwdValidate(cwd));
   ipcMain.handle("pi:cwd:browse", (_e, path: string | undefined) => cwdBrowse(path));
   ipcMain.handle("pi:default-cwd", () => defaultCwd());
+  ipcMain.handle("pi:starter-project", () => starterProject());
   ipcMain.handle("pi:home", () => home());
   ipcMain.handle("pi:open-in-explorer:get", () => openInExplorerAvailable());
   ipcMain.handle("pi:open-in-explorer:post", (_e, request: string | { cwd?: string; reveal?: string }) => openInExplorer(request));

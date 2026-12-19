@@ -36,17 +36,20 @@ import { cwdMissingBody } from "@/lib/missing-cwd";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { buildEntriesFromFiles, filterFileEntries, type FileIndexEntry } from "@/lib/file-fuzzy";
 import { listAtPath } from "@/lib/path-listing";
+import { defaultCwdPath } from "@/lib/default-cwd";
+import { ensureStarterProject } from "@/lib/starter-project";
+import { runtimeHome } from "@/lib/runtime-home";
 
 /**
- * Ports of app/api/{cwd/validate, cwd/browse, default-cwd, home,
- * project-trust, worktrees, git/status, git/diff, file-index}.
+ * Ports of app/api/{cwd/validate, cwd/browse, default-cwd, starter-project,
+ * home, project-trust, worktrees, git/status, git/diff, file-index}.
  */
 
 const execFileAsync = promisify(execFile);
 
 function normalizeCwd(cwd: string): string {
-  if (cwd === "~") return homedir();
-  if (isHomeRelative(cwd)) return resolve(homedir(), cwd.slice(2));
+  if (cwd === "~") return runtimeHome();
+  if (isHomeRelative(cwd)) return resolve(runtimeHome(), cwd.slice(2));
   return isAbsolute(cwd) ? cwd : resolve(cwd);
 }
 
@@ -112,13 +115,26 @@ export async function cwdBrowse(requested: string | undefined) {
   return { path: resolved, parentPath: getParentDirectory(resolved), directories };
 }
 
-/** POST /api/default-cwd */
+/** POST /api/default-cwd — creates ~/pi-cwd/<YYYYMMDD> (local date), the starter project's
+ *  parent. The page then selects it through cwdValidate like any other directory. */
 export function defaultCwd() {
-  const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const dir = path.join(homedir(), `pi-cwd-${date}`);
-  mkdirSync(dir, { recursive: true });
-  allowFileRoot(dir);
-  return { cwd: dir };
+  try {
+    const dir = defaultCwdPath();
+    mkdirSync(dir, { recursive: true });
+    return { cwd: dir };
+  } catch (error) {
+    return { error: errorMessage(error) };
+  }
+}
+
+/** POST /api/starter-project — creates ~/pi-cwd/starter with its sample files when the
+ *  folder is new (lib/starter-project.ts) and returns the path. */
+export function starterProject() {
+  try {
+    return { cwd: ensureStarterProject() };
+  } catch (error) {
+    return { error: errorMessage(error) };
+  }
 }
 
 /** GET /api/home */

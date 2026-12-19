@@ -32,7 +32,13 @@ test("plugin install survives a launchd-like minimal PATH", async () => {
   });
 
   const cwd = (await page.evaluate("window.pi.defaultCwd()")) as { cwd: string };
-  expect(cwd.cwd).toBeTruthy();
+  // Today's ~/pi-cwd/<YYYYMMDD> (local date), the starter project's parent.
+  expect(cwd.cwd).toMatch(/pi-cwd[\\/]\d{8}$/);
+
+  // The default folder is selected like any other (upstream 433d09ea): the page
+  // passes it through cwdValidate, which is what adds it to the file allow-list.
+  const validated = await page.evaluate(`window.pi.cwdValidate(${JSON.stringify(cwd.cwd)})`);
+  expect(validated.status).toBe(200);
 
   const install = await page.evaluate(
     `window.pi.pluginsAction({ action: "install", source: "npm:is-odd@3.0.1", scope: "global", cwd: ${JSON.stringify(cwd.cwd)} })`,

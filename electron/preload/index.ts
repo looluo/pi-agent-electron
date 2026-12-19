@@ -123,6 +123,7 @@ const api: PiBridge = {
   cwdValidate: (cwd: string) => ipcRenderer.invoke("pi:cwd:validate", cwd),
   cwdBrowse: (path?: string) => ipcRenderer.invoke("pi:cwd:browse", path),
   defaultCwd: () => ipcRenderer.invoke("pi:default-cwd"),
+  starterProject: () => ipcRenderer.invoke("pi:starter-project"),
   home: () => ipcRenderer.invoke("pi:home"),
   openInExplorerAvailable: () => ipcRenderer.invoke("pi:open-in-explorer:get"),
   openInExplorer: (request: string | { cwd: string } | { reveal: string }) => ipcRenderer.invoke("pi:open-in-explorer:post", request),
