@@ -42,7 +42,7 @@ test("terminal: workspace PTY round-trips over typed IPC", async () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     sub.stop();
-    const killed = await window.pi.terminalKill("e2e-terminal-1");
+    await window.pi.terminalKill("e2e-terminal-1");
     return { ok: sawMarker, stage: "echo", replayBytes: handshake.body.replay?.data?.length ?? 0 };
   }, cwd);
 

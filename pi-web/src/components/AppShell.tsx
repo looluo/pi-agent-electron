@@ -1,7 +1,7 @@
 "use client";
 
 import type { MessageKey } from "@/lib/i18n/types";
-import { lazy, Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ComponentType, type RefObject } from "react";
+import { lazy, Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ComponentType } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useAppCommand, useAppCommands } from "@/hooks/useAppCommands";
@@ -13,7 +13,6 @@ import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolb
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
 import { GetStarted } from "./GetStarted";
 import { useNoModelsAvailable } from "./ModelOnboarding";
-import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { TabBar, type Tab } from "./TabBar";
 import { LongLivedUiTab } from "./LongLivedUiTab";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
@@ -50,7 +49,6 @@ import {
   showBrowserNotification,
 } from "@/lib/browser-notifications";
 import { startPageVisibilityTracking } from "@/lib/page-debug";
-import type { DebugClientSession } from "@/lib/debug-types";
 import { getInitialNavigation, linkedSessionId } from "@/lib/initial-navigation";
 import { SIDEBAR_SETTLE_MS, sidebarOpenAtBreakpoint, sidebarSearchQuery, toggleSidebarOpen } from "@/lib/sidebar-open";
 import { forgetRequestedCwd } from "@/lib/forget-requested-cwd";
@@ -430,7 +428,7 @@ export function AppShell() {
   const toolbarFeedRef = useRef(toolbarFeed);
   toolbarFeedRef.current = toolbarFeed;
   const {
-    branchTree, branchActiveLeafId, branchSwitchLocked,
+    branchTree, branchActiveLeafId,
     systemPrompt, systemTools, systemInfoLoading,
     sessionStats, contextUsage, hasTurns,
   } = useSyncExternalStore(
@@ -446,11 +444,6 @@ export function AppShell() {
 
   const systemBtnRef = useRef<HTMLButtonElement>(null);
 
-  // The debug panel's reader of the chat's own state, read only by the open panel (DebugPanel),
-  // never on AppShell's renders.
-  const debugSnapshotReaderRef = useMemo<RefObject<(() => DebugClientSession) | null>>(() => ({
-    get current() { return toolbarFeedRef.current?.debugSnapshotReader ?? null; },
-  }), []);
   // The panel reports the page's visibility history from the first mount on, opened or not.
   useEffect(() => {
     startPageVisibilityTracking();
@@ -510,17 +503,6 @@ export function AppShell() {
     setActiveTopPanel((cur) => cur === panel ? null : panel);
     if (isMobile && isNarrowMobile && keepMobileToolbarOpen) setMobileToolbarMoreOpen(true);
   }, [isMobile, isNarrowMobile]);
-
-  // The Debug button on screen (one of its three places at a time); Escape gives focus back to it.
-  const debugButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  // Escape inside the debug panel; it never closes another panel that took its place. With focus
-  // in the panel, that focus leaves the page with it: once the panel is gone (the next frame), the
-  // Debug button gets it back, unless the user moved it meanwhile (focusIfLost).
-  const closeDebugPanel = useCallback((restoreFocus: boolean) => {
-    setActiveTopPanel((panel) => panel === "debug" ? null : panel);
-    if (restoreFocus) requestAnimationFrame(() => focusIfLost(document, debugButtonRef.current));
-  }, []);
 
   const handleSystemInfoToggle = useCallback((
     panel: "system" | "tools",

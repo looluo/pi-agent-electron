@@ -125,7 +125,6 @@ test("HTML preview is served through the pifile protocol under a token", async (
             return "failed";
           }
         };
-        const token = location.pathname.split("/")[1];
         return {
           beside: await read("notes.txt"),
           ownScript: await read("app.js"),

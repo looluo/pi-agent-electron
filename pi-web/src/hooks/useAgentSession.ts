@@ -46,9 +46,7 @@ import type { Translate } from "@/lib/i18n/types";
 import { isNestedToolExecutionEvent, isSystemMessageEvent, toolResultFromExecutionEnd } from "@/lib/agent-event-wire";
 import { runStatePhase } from "@/lib/chat-phase-label";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
-import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
 import { extensionErrorMessage } from "@/lib/startup-issues";
-import { bareMcpOpensSettings } from "@/lib/mcp-command";
 import { copyText } from "@/lib/clipboard";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import { withTranscriptNotices } from "@/lib/transcript-notices";
@@ -1544,7 +1542,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const message = (event.error as string | undefined) ?? "Extension command failed";
         const extensionPath = event.extensionPath as string | undefined;
         const extensionEvent = event.event as string | undefined;
-        const source = [extensionPath, extensionEvent].filter(Boolean).join(" · ");
         // Keep the SDK's source metadata: a bare error code (for example
         // `unsafe_directory`) is otherwise impossible to attribute after the
         // event leaves the extension runner.

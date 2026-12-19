@@ -49,7 +49,6 @@ import {
 } from "./SettingsUi";
 import { itemsToSwitch, projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
 import type { Translate } from "@/lib/i18n/types";
-import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 
 type PluginScope = PluginPackageInfo["scope"];

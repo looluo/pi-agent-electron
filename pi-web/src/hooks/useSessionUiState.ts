@@ -48,18 +48,6 @@ interface PendingWrite {
   now: number;
 }
 
-async function responseError(response: Response): Promise<string> {
-  try {
-    const data: unknown = await response.json();
-    if (data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string") {
-      return (data as { error: string }).error;
-    }
-  } catch {
-    // Not JSON: fall back to the status.
-  }
-  return `HTTP ${response.status}`;
-}
-
 /** The IPC answer carries the same { state } body the route responded with;
  * a refusal carries { error } instead, which surfaces as-is. */
 function readState(data: unknown): SessionUiState {

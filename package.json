@@ -47,7 +47,8 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "^5"
+    "typescript": "^5",
+    "typescript-eslint": "^8.76.0"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",

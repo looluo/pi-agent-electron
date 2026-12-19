@@ -1,6 +1,5 @@
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
-import { readFile } from "fs/promises";
 import { tmpdir } from "node:os";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { allowFileRoot } from "@/lib/file-access";
