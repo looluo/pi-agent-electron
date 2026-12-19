@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { allowFileRoot } from "@/lib/file-access";
 import {
+  evictStaleRpcSession,
   getAwaitingInputRpcSessionIds,
   getCompletionNotificationSuppressedRpcSessionIds,
   getRpcSession,
@@ -164,6 +165,11 @@ export async function agentCommand(
       throw refusal("toolNames must be an array of strings", 400);
     }
     const toolNames = requestedToolNames as string[] | undefined;
+
+    // A command that writes hangs its entry off the wrapper's leaf, so a wrapper the file has
+    // moved past (the pi CLI appended to this session and quit) must go first: it would orphan
+    // what the CLI wrote since, and the page would regress to the point it last wrote (#2075).
+    evictStaleRpcSession(sessionId, commandType ?? "");
 
     const existing = getRpcSession(sessionId);
 

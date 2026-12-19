@@ -6,7 +6,7 @@ import { randomUUID } from "crypto";
 import { app } from "electron";
 import type { AssistantMessage } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createLoginOptions, createModelRuntimeWithExtensions, createSettingsManagerForCwd, getModelRuntimeForCwd } from "@/lib/model-runtime";
+import { createLoginOptions, createModelRuntimeWithExtensions, createSettingsManagerForCwd, getModelRuntimeForCwd, getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import {
   loadModelsWithCache,
@@ -34,6 +34,7 @@ import { checkImageMaxBytes, ImageMaxBytesError } from "@/lib/model-image-limits
 import { checkSamplingParams, SamplingParamsError } from "@/lib/model-sampling-params";
 import { buildApiKeyProviderList, buildOAuthProviderList, LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
 import { refreshModelCatalogs } from "@/lib/model-catalog-refresh";
+import { hasAvailableModel, saveProviderDefaultAfterAuth } from "@/lib/provider-default-model";
 import { collectProviderListingInputs } from "@/lib/provider-listing-runtime";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { removeStoredCredentialIfType, storeProviderCredential } from "@/lib/provider-credential-store";
@@ -612,6 +613,7 @@ export async function apiKeySet(provider: string, apiKey: unknown, serverUrl?: u
     if (!apiKeyAuth?.login) {
       throw new Error(`${provider} does not support API key login`);
     }
+    const hadModel = await hasAvailableModel(modelRuntime);
     let keySubmitted = false;
     const credential = await apiKeyAuth.login({
       signal: new AbortController().signal,
@@ -636,7 +638,10 @@ export async function apiKeySet(provider: string, apiKey: unknown, serverUrl?: u
       const catalog = await refreshModelCatalogs({ providers: [provider] });
       return { status: 200, body: { success: true, catalog } };
     }
-    return { status: 200, body: { success: true } };
+    // The shared runtime reads the key just stored on its next refresh.
+    const defaultModel = await saveProviderDefaultAfterAuth(await getModelRuntimeWithExtensions(), provider, hadModel);
+    if (defaultModel) invalidateModelsCache();
+    return { status: 200, body: { success: true, ...(defaultModel ? { defaultModel } : {}) } };
   } catch (error) {
     return { status: 500, body: { error: String(error) } };
   }
@@ -777,6 +782,7 @@ export async function authLoginStart(
     // in the global settings.json, so the TUI and this app sign in as the same
     // host. `flush()` waits for that first write.
     const loginOptions = createLoginOptions();
+    const hadModel = await hasAvailableModel(modelRuntime);
     await modelRuntime.login(provider, "oauth", {
       prompt: async (prompt: AuthPrompt) => {
         const request = prompt.type === "manual_code"
@@ -848,8 +854,10 @@ export async function authLoginStart(
     });
     await loginOptions.flush();
 
+    // login() refreshed this runtime's catalog with the new credential.
+    const defaultModel = await saveProviderDefaultAfterAuth(modelRuntime, provider, hadModel);
     invalidateModelsCache();
-    push({ event: "success", data: { type: "success" } });
+    push({ event: "success", data: { type: "success", ...(defaultModel ? { defaultModel } : {}) } });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg !== "Login cancelled") {

@@ -99,6 +99,7 @@ export interface PiBridge {
   cwdValidate(cwd: string): Promise<{ status: number; body: Record<string, unknown> | null }>;
   cwdBrowse(path?: string): Promise<unknown>;
   defaultCwd(): Promise<{ cwd?: string; error?: string }>;
+  starterProject(): Promise<{ cwd?: string; error?: string }>;
   home(): Promise<{ home?: string }>;
   openInExplorerAvailable(): Promise<{ supported: boolean; reason: string | null; platform: string }>;
   openInExplorer(request: string | { cwd: string } | { reveal: string }): Promise<{ ok: boolean; status: number; error?: string }>;
@@ -122,7 +123,13 @@ export interface PiBridge {
   modelsEnabledGet(cwd: string | null): Promise<{ status: number; body: Record<string, unknown> | null }>;
   modelsEnabledPut(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }>;
   modelsCatalogRefresh(provider: string | null): Promise<{ status: number; body: Record<string, unknown> | null }>;
-  authProviders(): Promise<{ providers?: unknown[] }>;
+  /** Upstream's GET /api/auth/providers: both lists from one read; `providers` is kept for older callers. */
+  authProviders(): Promise<{
+    providers?: unknown[];
+    oauthProviders?: { id: string }[];
+    apiKeyProviders?: { id: string }[];
+    providerNames?: Record<string, string>;
+  }>;
   authAllProviders(): Promise<{ providers?: unknown[] }>;
   apiKeyStatus(provider: string): Promise<{ status: number; body: Record<string, unknown> | null }>;
   providerUsageQuery(providerId: string): Promise<unknown>;

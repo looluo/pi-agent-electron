@@ -10,7 +10,7 @@ import { IpcFileWatchSource } from "@/lib/pi-ipc";
 
 export function getFileApiUrl(
   filePath: string,
-  type: "read" | "download" | "meta" | "preview" | "watch",
+  type: "read" | "download" | "meta" | "preview" | "watch" | "html-preview",
   sourceSessionId?: string | null,
   params: Record<string, string | number | undefined> = {},
 ): string {

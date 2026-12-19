@@ -28,7 +28,7 @@ npm test           # node:test suites under pi-web/src
 
 ```
 electron/           main process (services + IPC registration) and preload bridge
-pi-web/src/         renderer (React SPA, forked from agegr/pi-web at v0.8.9, synced through v0.20.0)
+pi-web/src/         renderer (React SPA, forked from agegr/pi-web at v0.8.9, synced through v0.23.0)
 out/                build output (main.mjs, preload.js, renderer/)
 release/            electron-builder output (portable directory)
 ```

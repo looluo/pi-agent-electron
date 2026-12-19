@@ -7,12 +7,15 @@
  */
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionSettings, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
-import { computeSessionStats, type SessionUsageSummary } from "@/lib/session-stats";
+import {
+  computeSessionStats,
+  MAX_SESSION_STATS_IDS,
+  SESSION_STATS_BATCH_SIZE,
+  type SessionUsageSummary,
+} from "@/lib/session-stats";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { sideOwnEntries } from "@/lib/side-session";
 import { SESSION_ID_PATTERN } from "@/lib/session-ui-state-shared";
-
-const MAX_SESSION_STATS_IDS = 200;
 
 type SessionManagerLike = ReturnType<typeof openSessionManager>;
 
@@ -55,7 +58,9 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
 }
 
 /** POST /api/sessions/stats — body { ids } (at most 200). Answers
- *  { stats: { [id]: SessionUsageSummary } }; an id not found is left out. */
+ *  { stats: { [id]: SessionUsageSummary } }; an id not found is left out.
+ *  Long requests yield between SESSION_STATS_BATCH_SIZE sessions so other
+ *  IPC and the event loop keep running (upstream #2110). */
 export async function sessionsStats(ids: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
   if (!Array.isArray(ids) || ids.length === 0) {
     return { status: 400, body: { error: "ids must be a non-empty array" } };
@@ -67,12 +72,16 @@ export async function sessionsStats(ids: unknown): Promise<{ status: number; bod
     return { status: 400, body: { error: "ids must be session ids" } };
   }
   const stats: Record<string, SessionUsageSummary> = {};
-  for (const id of new Set(ids as string[])) {
+  const uniqueIds = [...new Set(ids as string[])];
+  for (const [index, id] of uniqueIds.entries()) {
     try {
       const summary = await readSummary(id);
       if (summary) stats[id] = summary;
     } catch {
       // Malformed or concurrently removed session: leave it out.
+    }
+    if ((index + 1) % SESSION_STATS_BATCH_SIZE === 0 && index + 1 < uniqueIds.length) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
   return { status: 200, body: { stats } };

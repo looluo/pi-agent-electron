@@ -140,7 +140,7 @@ async function main() {
   step("home", typeof home?.home === "string", String(home?.home).slice(0, 60));
 
   const dc = await evalJs("window.pi.defaultCwd()");
-  step("default-cwd", typeof dc?.cwd === "string" && dc.cwd.includes("pi-cwd-"), String(dc?.cwd).slice(0, 60));
+  step("default-cwd", typeof dc?.cwd === "string" && dc.cwd.includes("pi-cwd"), String(dc?.cwd).slice(0, 60));
 
   const browse = await evalJs(`window.pi.cwdBrowse(window.__probe.cwd)`);
   step("cwd browse", Array.isArray(browse?.directories), `dirs=${browse?.directories?.length}`);

@@ -13,6 +13,7 @@ import { hasParentDirectorySegment } from "@/lib/path-security";
 import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import {
   DOCX_PREVIEW_MAX_BYTES,
+  HTML_PREVIEW_MAX_BYTES,
   IMAGE_PREVIEW_MAX_BYTES,
   documentPreviewKind,
   getAudioMime,
@@ -20,6 +21,7 @@ import {
   getDocumentMime,
   getFileExt,
   getImageMime,
+  getWebAssetMime,
 } from "@/lib/file-types";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
 import { isFilePathReferencedBySession } from "@/lib/session-file-references";
@@ -27,11 +29,23 @@ import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { readTextPreviewChunk } from "@/lib/text-preview";
 import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { resolveEditableFile } from "@/lib/text-edit-write";
+import { streamFile } from "@/lib/file-stream-response";
+import {
+  grantHtmlPreview,
+  htmlPreviewCharset,
+  htmlPreviewPage,
+  htmlPreviewRoot,
+  htmlPreviewUrl,
+  lookupHtmlPreview,
+  resolveHtmlPreviewFile,
+} from "@/lib/html-preview";
+import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
 
 /**
- * Port of app/api/files/[...path] (GET) serving through the in-process
- * `pifile://` protocol (spec ADR-0003: no listening port). The route body is
- * preserved verbatim; the protocol handler and the watch channel call into it.
+ * Port of app/api/files/[...path] (GET) and app/api/html-preview/[token]/[...path],
+ * serving through the in-process `pifile://` protocol (spec ADR-0003: no
+ * listening port). The route bodies are preserved; the protocol handler and
+ * the watch channel call into them.
  */
 
 const IGNORED_NAMES = new Set([
@@ -57,117 +71,10 @@ export function filePathFromSegments(segments: string[]): string {
   return filePathFromApiSegments(segments);
 }
 
-function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-  });
-}
-
-function createFileBodyStream(filePath: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
-  const fileStream = fs.createReadStream(filePath, range);
-  let closed = false;
-
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      fileStream.on("data", (chunk: Buffer) => {
-        if (closed) return;
-        try {
-          controller.enqueue(new Uint8Array(chunk));
-          // A client slower than the disk must not make the whole file pile up in memory.
-          if ((controller.desiredSize ?? 1) <= 0) fileStream.pause();
-        } catch {
-          closed = true;
-          fileStream.destroy();
-        }
-      });
-      fileStream.once("end", () => {
-        if (closed) return;
-        closed = true;
-        try { controller.close(); } catch { /* client abandoned the stream */ }
-      });
-      fileStream.once("error", (error) => {
-        if (closed) return;
-        closed = true;
-        try { controller.error(error); } catch { /* response already abandoned */ }
-      });
-    },
-    pull() {
-      if (!closed) fileStream.resume();
-    },
-    cancel() {
-      closed = true;
-      fileStream.destroy();
-    },
-  });
-}
-
-function encodeHeaderValue(value: string): string {
-  return encodeURIComponent(value).replace(/[!'()*]/g, (ch) =>
-    `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
-  );
-}
-
-function getContentDisposition(filePath: string, asDownload = false): string {
-  const disposition = asDownload ? "attachment" : "inline";
-  const fileName = path.basename(filePath);
-  const fallback = fileName.replace(/[^\x20-\x7E]|["\\;\r\n]/g, "_") || "download";
-  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeHeaderValue(fileName)}`;
-}
-
-function streamFile(filePath: string, stat: fs.Stats, contentType: string, rangeHeader: string | null, asDownload = false): Response {
-  const headers: Record<string, string> = {
-    "Content-Type": contentType,
-    "Cache-Control": "no-cache",
-    "Accept-Ranges": "bytes",
-    "Content-Disposition": getContentDisposition(filePath, asDownload),
-    "Access-Control-Allow-Origin": "*",
-    "X-Content-Type-Options": "nosniff",
-  };
-  // SVG is the only preview type a browser executes as a document. A
-  // repo-controlled SVG navigated to directly (for example through a link in
-  // a transcript) would otherwise run script in the renderer origin, where it
-  // can call any window.pi bridge method. These headers only affect document
-  // rendering; <img> preview embedding ignores them.
-  if (contentType === "image/svg+xml") {
-    headers["Content-Security-Policy"] =
-      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
-    headers["Referrer-Policy"] = "no-referrer";
-  }
-
-  if (!rangeHeader) {
-    return new Response(createFileBodyStream(filePath), {
-      headers: { ...headers, "Content-Length": String(stat.size) },
-    });
-  }
-
-  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
-  // "bytes=-" names no byte at all; treat it like any other unsatisfiable range.
-  if (!match || (!match[1] && !match[2])) {
-    return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${stat.size}` } });
-  }
-
-  let start = match[1] ? Number(match[1]) : 0;
-  let end = match[2] ? Number(match[2]) : stat.size - 1;
-  if (!match[1] && match[2]) {
-    const suffixLength = Number(match[2]);
-    start = Math.max(stat.size - suffixLength, 0);
-    end = stat.size - 1;
-  }
-
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= stat.size) {
-    return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${stat.size}` } });
-  }
-
-  end = Math.min(end, stat.size - 1);
-  const chunkSize = end - start + 1;
-  return new Response(createFileBodyStream(filePath, { start, end }), {
-    status: 206,
-    headers: {
-      ...headers,
-      "Content-Length": String(chunkSize),
-      "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-    },
+    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", ...headers },
   });
 }
 
@@ -286,6 +193,7 @@ export async function handleFilesGet(
       "meta",
       "preview",
       "watch",
+      "html-preview",
       "allow-link",
     ].includes(type)) {
       return json({ error: "Invalid file request type" }, 400);
@@ -326,6 +234,22 @@ export async function handleFilesGet(
       && !isExistingFilePathAllowed(existingAuthorizationPath, allowedRoots)
     ) {
       return json({ error: "Access denied" }, 403);
+    }
+
+    if (type === "html-preview") {
+      // A grant reads the file's folder tree, so a file reachable only because
+      // a session named it gets none: the viewer previews it on its own.
+      if (allowedBySessionReference) {
+        return json({ error: "Access denied" }, 403);
+      }
+      if (!stat?.isFile() || getLanguage(filePath) !== "html") {
+        return json({ error: "Not an HTML file" }, 400);
+      }
+      const realFile = fs.realpathSync(filePath);
+      const root = htmlPreviewRoot(realFile, allowedRoots);
+      if (!root) return json({ error: "Access denied" }, 403);
+      const token = grantHtmlPreview(root, path.dirname(realFile));
+      return json({ url: htmlPreviewUrl(token, root, realFile) }, 200, { "Cache-Control": "no-store" });
     }
 
     if (type === "read") {
@@ -442,6 +366,73 @@ export async function handleFilesGet(
   } catch (error) {
     return json({ error: String(error) }, 500);
   }
+}
+
+// A previewed page and the files it loads (lib/html-preview.ts), answered at
+// pifile://html-preview/<token>/<path> (upstream's app/api/html-preview route).
+// The frame is an opaque origin, so these requests arrive cross-site with no
+// credentials: the token in the URL is what authorizes them.
+//
+// Every answer is sandboxed by its own policy, so even opened outside the
+// viewer's frame (a link, a new window) a page or SVG never runs in the
+// renderer's origin. No frame-ancestors: a page that frames another of its
+// own pages has an opaque ancestor, which no source list matches. The page's
+// own requests need CORS (modules, fetch), as they are cross-site too.
+const HTML_PREVIEW_HEADERS: Record<string, string> = {
+  "Content-Security-Policy": `sandbox ${HTML_PREVIEW_SANDBOX}`,
+  "Access-Control-Allow-Origin": "*",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "no-store, no-transform",
+};
+
+function htmlPreviewNotFound(): Response {
+  return new Response("Not found", { status: 404, headers: HTML_PREVIEW_HEADERS });
+}
+
+/** The route answers GET only: a sandboxed page's form POST gets nothing back. */
+export function handleHtmlPreviewGet(rawSegments: string[], method: string, rangeHeader: string | null): Response {
+  if (method !== "GET") {
+    return new Response("Method Not Allowed", { status: 405, headers: { ...HTML_PREVIEW_HEADERS, Allow: "GET" } });
+  }
+  const segments: string[] = [];
+  for (const raw of rawSegments) {
+    try {
+      segments.push(decodeURIComponent(raw));
+    } catch {
+      // A malformed escape is no name for a file.
+      return htmlPreviewNotFound();
+    }
+  }
+  const grant = lookupHtmlPreview(segments[0] ?? "");
+  if (!grant) return htmlPreviewNotFound();
+  const filePath = resolveHtmlPreviewFile(grant, segments.slice(1));
+  if (!filePath) return htmlPreviewNotFound();
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return htmlPreviewNotFound();
+  }
+  if (!stat.isFile()) return htmlPreviewNotFound();
+
+  const contentType = getWebAssetMime(filePath);
+  if (contentType === "text/html" && stat.size <= HTML_PREVIEW_MAX_BYTES) {
+    // The storage shim goes into every page, as the viewer's frame cannot
+    // grant real storage, and so does the element picker with each tag's
+    // source lines; the file on disk is never changed.
+    const bytes = fs.readFileSync(filePath);
+    const body = htmlPreviewPage(bytes);
+    const charset = htmlPreviewCharset(bytes);
+    return new Response(new Uint8Array(body), {
+      headers: {
+        ...HTML_PREVIEW_HEADERS,
+        "Content-Type": charset ? `${contentType}; charset=${charset}` : contentType,
+        "Content-Length": String(body.length),
+      },
+    });
+  }
+  return streamFile(filePath, stat, contentType, rangeHeader, false, HTML_PREVIEW_HEADERS);
 }
 
 /** Port of the watch branch: returns a disposer. Frames match SSE events. */

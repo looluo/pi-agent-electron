@@ -365,6 +365,40 @@ function setPackagesDisabled(
   return { missing, kept };
 }
 
+/** pi's `isLocalPath()`, which it does not export: any source without a remote prefix. */
+function isLocalPackageSource(source: string): boolean {
+  return !/^(npm|git|github|http|https|ssh|builtin):/.test(source.trim());
+}
+
+/**
+ * Removes the entry the listing showed, then uninstalls what pi installed for
+ * it. The panel sends the source exactly as settings.json stores it, and a
+ * local path there is relative to the scope's settings folder (the agent dir,
+ * or the project's `.pi`). pi's `removeAndPersist()` takes CLI input instead,
+ * a path relative to the cwd, so it never matched a relative local entry and
+ * removed nothing. A local package has nothing installed; `remove()` only
+ * uninstalls npm and git sources, which read the same from any folder.
+ */
+async function removePackage(
+  packageManager: DefaultPackageManager,
+  settingsManager: SettingsManager,
+  source: string,
+  scope: PluginScope,
+): Promise<boolean> {
+  const current = scope === "project"
+    ? settingsManager.getProjectSettings().packages ?? []
+    : settingsManager.getGlobalSettings().packages ?? [];
+  const next = current.filter((entry) => getPackageSource(entry).trim() !== source);
+  if (next.length === current.length) return false;
+  await packageManager.remove(source, { local: scope === "project" });
+  if (scope === "project") settingsManager.setProjectPackages(next);
+  else settingsManager.setPackages(next);
+  await settingsManager.flush();
+  const [failed] = settingsManager.drainErrors();
+  if (failed) throw new Error(failed.path ? `${failed.path}: ${failed.error.message}` : failed.error.message);
+  return true;
+}
+
 /** An enabled entry that is an object: it filters the package's resources, or
  *  sets `autoload`. Disabling replaces its resource lists, and Pi Web keeps no
  *  copy, so enabling it again cannot bring the filters back. */
@@ -486,7 +520,9 @@ export async function pluginsAction(body: {
       await packageManager.installAndPersist(source, { local });
     } else if (body.action === "remove") {
       if (!source) return { status: 400, body: { error: "source required" } };
-      await packageManager.removeAndPersist(source, { local });
+      if (!await removePackage(packageManager, settingsManager, source, scope)) {
+        return { status: 404, body: { error: `No matching package found for ${source}` } };
+      }
     } else if (body.action === "update") {
       if (!source && !projectTrust.trusted && packageManager.listConfiguredPackages().some((pkg) => pkg.scope === "project")) {
         return {
@@ -494,7 +530,10 @@ export async function pluginsAction(body: {
           body: { error: "Project resources must be trusted before updating project plugins" },
         };
       }
-      await packageManager.update(source);
+      // pi updates only npm and git sources. Its update() also reads a local
+      // source as CLI input relative to the cwd (see removePackage), so a local
+      // entry stored relative to its settings folder would not be found.
+      if (!source || !isLocalPackageSource(source)) await packageManager.update(source);
     } else if (body.action === "disable") {
       if (!source) return { status: 400, body: { error: "source required" } };
       setPackageDisabled(settingsManager, source, scope, true);

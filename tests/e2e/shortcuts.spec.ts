@@ -6,6 +6,15 @@ import { createAgentHomeFixture, launchApp } from "./helpers";
 const SESSION_ONE_TEXT = "shortcuts fixture alpha";
 const SESSION_TWO_TEXT = "shortcuts fixture beta";
 
+// A `mod` chord is Ctrl on Windows and Linux and Cmd on macOS (lib/app-commands.ts),
+// and the shortcuts dialog writes it each platform's own way. A `ctrl+…` chord
+// (session stepping, the terminal) is the literal Ctrl on both.
+const mac = process.platform === "darwin";
+const mod = (key: string) => `${mac ? "Meta" : "Control"}+${key}`;
+const CHORD_TEXT: Record<string, string> = mac
+  ? { "mod+n": "⌘N", "mod+/": "⌘/", "mod+shift+,": "⌘⇧,", "mod+shift+m": "⌘⇧M" }
+  : { "mod+n": "Ctrl + N", "mod+/": "Ctrl + /", "mod+shift+,": "Ctrl + Shift + ,", "mod+shift+m": "Ctrl + Shift + M" };
+
 async function createTwoSessionFixture(): Promise<string> {
   const agentHome = await createAgentHomeFixture([
     JSON.stringify({
@@ -113,11 +122,20 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       });
 
       expect(menuInfo.userData).toBe(userDataDir);
-      expect(menuInfo.items.some((item) => item.role?.toLowerCase() === "close")).toBe(false);
 
-      const exitItem = menuInfo.items.find((item) => item.role?.toLowerCase() === "quit");
-      expect(exitItem).toBeDefined();
-      expect(exitItem?.accelerator || "").toBe("");
+      const closeItems = menuInfo.items.filter((item) => item.role?.toLowerCase() === "close");
+      if (process.platform === "darwin") {
+        // File > Close keeps its macOS role but not Cmd+W, which the app's own
+        // tab-close command owns (lib/app-menu-template.ts). Quit is the app
+        // menu's standard item there.
+        expect(closeItems.length).toBeGreaterThan(0);
+        expect(closeItems.every((item) => !item.accelerator)).toBe(true);
+      } else {
+        expect(closeItems).toEqual([]);
+        const exitItem = menuInfo.items.find((item) => item.role?.toLowerCase() === "quit");
+        expect(exitItem).toBeDefined();
+        expect(exitItem?.accelerator || "").toBe("");
+      }
 
       const newSessionItem = menuInfo.items.find((item) => item.id === "app.session.new");
       expect(newSessionItem).toBeDefined();
@@ -148,49 +166,50 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(betaMessage).toBeVisible({ timeout: 15_000 });
     });
 
-    await test.step("Ctrl+K toggles the session search", async () => {
+    await test.step("Mod+K toggles the session search", async () => {
       const searchInput = page.locator("#session-search-input");
       await expect(searchInput).toHaveCount(0);
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press(mod("k"));
       await expect(searchInput).toBeVisible({ timeout: 5_000 });
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press(mod("k"));
       await expect(searchInput).toHaveCount(0, { timeout: 5_000 });
     });
 
     const sidebarToggle = page.locator('button[aria-controls="session-sidebar"]').first();
-    await test.step("Ctrl+B toggles the sidebar", async () => {
+    await test.step("Mod+B toggles the sidebar", async () => {
       const initialSidebarExpanded = await sidebarToggle.getAttribute("aria-expanded");
       expect(initialSidebarExpanded).toBe("true");
-      await page.keyboard.press("Control+b");
+      await page.keyboard.press(mod("b"));
       await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false", { timeout: 5_000 });
-      await page.keyboard.press("Control+b");
+      await page.keyboard.press(mod("b"));
       await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
     });
 
-    await test.step("Ctrl+Shift+M opens the model picker", async () => {
+    await test.step("Mod+Shift+M opens the model picker", async () => {
       const picker = page.getByRole("listbox");
       await expect(picker).toHaveCount(0);
-      await page.keyboard.press("Control+Shift+KeyM");
+      await page.keyboard.press(mod("Shift+KeyM"));
       await expect(picker).toBeVisible({ timeout: 5_000 });
       await expect(picker).toContainText("Fixture Model Alpha");
       await page.keyboard.press("Escape");
       await expect(picker).toHaveCount(0, { timeout: 5_000 });
     });
 
-    await test.step("Ctrl+, opens Settings, as does the same key reported by an IME and the File menu item", async () => {
+    await test.step("Mod+, opens Settings, as does the same key reported by an IME and the File menu item", async () => {
       const modal = page.locator('[role="dialog"][aria-modal="true"]');
-      await page.keyboard.press("Control+,");
+      await page.keyboard.press(mod(","));
       await modal.waitFor({ state: "visible", timeout: 5_000 });
-      await expect(modal).not.toContainText("Ctrl + Shift + M");
+      await expect(modal).not.toContainText(CHORD_TEXT["mod+shift+m"]);
       await page.keyboard.press("Escape");
       await modal.waitFor({ state: "detached", timeout: 5_000 });
 
       await page.locator("textarea").first().focus();
-      await page.evaluate(() => {
+      // The chord's modifier as a mac keyboard reports it: Cmd there, Ctrl elsewhere.
+      await page.evaluate((modifier: { metaKey: true } | { ctrlKey: true }) => {
         document.querySelector("textarea")?.dispatchEvent(new KeyboardEvent("keydown", {
-          key: "Process", code: "Comma", keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true,
+          key: "Process", code: "Comma", keyCode: 229, ...modifier, bubbles: true, cancelable: true,
         }));
-      });
+      }, mac ? { metaKey: true } : { ctrlKey: true });
       await modal.waitFor({ state: "visible", timeout: 5_000 });
       await page.keyboard.press("Escape");
       await modal.waitFor({ state: "detached", timeout: 5_000 });
@@ -200,21 +219,21 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await page.keyboard.press("Escape");
       await modal.waitFor({ state: "detached", timeout: 5_000 });
 
-      await page.keyboard.press("Control+Shift+Comma");
+      await page.keyboard.press(mod("Shift+Comma"));
       await modal.waitFor({ state: "visible", timeout: 5_000 });
       await page.keyboard.press("Escape");
       await modal.waitFor({ state: "detached", timeout: 5_000 });
     });
 
-    await test.step("Ctrl+/ opens the shortcuts dialog, menu clicks are blocked while it is open, and Escape unblocks them", async () => {
+    await test.step("Mod+/ opens the shortcuts dialog, menu clicks are blocked while it is open, and Escape unblocks them", async () => {
       const shortcutsDialog = page.locator('[role="dialog"][aria-modal="true"]');
       await expect(shortcutsDialog).toHaveCount(0);
       await expect(betaMessage).toBeVisible();
-      await page.keyboard.press("Control+Slash");
+      await page.keyboard.press(mod("/"));
       await expect(shortcutsDialog).toBeVisible({ timeout: 5_000 });
-      await expect(shortcutsDialog).toContainText("Ctrl + N");
-      await expect(shortcutsDialog).toContainText("Ctrl + /");
-      await expect(shortcutsDialog).toContainText("Ctrl + Shift + ,");
+      await expect(shortcutsDialog).toContainText(CHORD_TEXT["mod+n"]);
+      await expect(shortcutsDialog).toContainText(CHORD_TEXT["mod+/"]);
+      await expect(shortcutsDialog).toContainText(CHORD_TEXT["mod+shift+,"]);
 
       await app.evaluate(({ Menu }) => {
         const item = Menu.getApplicationMenu()?.getMenuItemById("app.session.new");
@@ -249,7 +268,7 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
     await test.step("a focused terminal keeps every key that no command overrides", async () => {
       const terminalInput = terminalSection.locator(".xterm .xterm-helper-textarea");
       await expect(terminalInput).toBeFocused({ timeout: 10_000 });
-      await page.keyboard.press("Control+b");
+      await page.keyboard.press(mod("b"));
       await page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
       );
@@ -263,22 +282,22 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
     });
 
-    await test.step("Ctrl+W closes the terminal tab, and the panel with it", async () => {
-      await page.keyboard.press("Control+w");
+    await test.step("Mod+W closes the terminal tab, and the panel with it", async () => {
+      await page.keyboard.press(mod("w"));
       await expect(terminalSection).toHaveCount(0, { timeout: 10_000 });
       await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 10_000 });
     });
 
-    await test.step("Ctrl+W closes an open panel that has no tab", async () => {
-      await page.keyboard.press("Control+Shift+E");
+    await test.step("Mod+W closes an open panel that has no tab", async () => {
+      await page.keyboard.press(mod("Shift+KeyE"));
       await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
-      await page.keyboard.press("Control+w");
+      await page.keyboard.press(mod("w"));
       await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
     });
 
-    await test.step("Ctrl+W with the right panel closed leaves it closed and leaves the window open", async () => {
+    await test.step("Mod+W with the right panel closed leaves it closed and leaves the window open", async () => {
       await expect(rightPanel).toHaveClass(/right-panel-closed/);
-      await page.keyboard.press("Control+w");
+      await page.keyboard.press(mod("w"));
       await page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
       );
@@ -288,10 +307,10 @@ test("keyboard shortcuts and application menu work end-to-end", async () => {
       expect(windowCount).toBe(1);
     });
 
-    await test.step("Ctrl+Shift+E toggles the right panel", async () => {
-      await page.keyboard.press("Control+Shift+E");
+    await test.step("Mod+Shift+E toggles the right panel", async () => {
+      await page.keyboard.press(mod("Shift+KeyE"));
       await expect(rightPanel).toHaveClass(/right-panel-open/, { timeout: 5_000 });
-      await page.keyboard.press("Control+Shift+E");
+      await page.keyboard.press(mod("Shift+KeyE"));
       await expect(rightPanel).toHaveClass(/right-panel-closed/, { timeout: 5_000 });
     });
 

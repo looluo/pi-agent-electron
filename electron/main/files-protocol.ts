@@ -1,11 +1,24 @@
-import { protocol } from "electron";
-import { handleFilesAllowLink, handleFilesGet, filePathFromSegments } from "./services/files";
+import { protocol, session } from "electron";
+import {
+  handleFilesAllowLink,
+  handleFilesGet,
+  filePathFromSegments,
+  handleHtmlPreviewGet,
+} from "./services/files";
 import { sessionToolResultImage } from "./services/sessions";
+import { installPifileRequestGuard } from "./pifile-request-guard";
 
 /**
  * In-process `pifile://` protocol: serves file reads/previews/media for the
- * renderer without opening any port (ADR-0003). URL shape mirrors the retired
- * route: pifile://local/<encoded segments>?type=...&sessionId=...
+ * renderer without opening any port (ADR-0003). URL shapes mirror the retired
+ * routes:
+ * - pifile://local/<encoded segments>?type=...&sessionId=...   (/api/files/[...path])
+ * - pifile://html-preview/<token>/<path>                        (/api/html-preview/[token]/[...path])
+ *
+ * The file hosts (`local`, `session`) answer the app's own document only: a
+ * sandboxed frame (a previewed page, a web card) is stopped before the handler
+ * (pifile-request-guard.ts). The `html-preview` host is open to the frame it
+ * was granted for; its token is the authorization.
  *
  * registerSchemesAsPrivileged must run before app ready (called from
  * registerEarlySchemes).
@@ -34,6 +47,15 @@ export function registerFilesProtocol(): void {
     if (url.host === "session") {
       return handleSessionEntryGet(url);
     }
+    if (url.host === "html-preview") {
+      // A previewed HTML page and the files it loads (upstream #2118): the
+      // sandboxed frame asks cross-site, and the token in the path authorizes it.
+      return handleHtmlPreviewGet(
+        url.pathname.split("/").filter(Boolean),
+        request.method,
+        request.headers.get("range"),
+      );
+    }
     const segments = url.pathname
       .split("/")
       .filter(Boolean)
@@ -56,6 +78,8 @@ export function registerFilesProtocol(): void {
     const range = request.headers.get("range");
     return handleFilesGet(filePath, type, sessionId, range, offset);
   });
+  // The protocol serves the default session; the guard goes on the same one.
+  installPifileRequestGuard(session.defaultSession);
 }
 
 async function handleSessionEntryGet(url: URL): Promise<Response> {
