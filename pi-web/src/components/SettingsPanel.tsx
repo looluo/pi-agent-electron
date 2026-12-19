@@ -41,7 +41,6 @@ import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigD
 import { FontSettings } from "./FontSettings";
 import { HttpProxyForm } from "./HttpProxyForm";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
-import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 
 interface Props {

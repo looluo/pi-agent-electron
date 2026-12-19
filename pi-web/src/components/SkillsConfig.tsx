@@ -49,7 +49,6 @@ import {
 import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
 import { MarkdownBody } from "./MarkdownBody";
 import type { Translate } from "@/lib/i18n/types";
-import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 
 type SkillScope = "global" | "project" | "path";

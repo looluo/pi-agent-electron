@@ -31,7 +31,6 @@ import {
   hasAssistantAnswer,
   hasTurnRef,
   isHiddenCustomMessage,
-  splitFinalAssistantBlocks,
   liveOutputPreview,
   LIVE_OUTPUT_PREVIEW_LINES,
   sumCost,
