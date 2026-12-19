@@ -4,14 +4,32 @@
 # stop. State lives in the temp folder, one set of files per checkout, so
 # sessions in other worktrees do not count against each other.
 
-project="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
-state="${TMPDIR:-/tmp}/pi-agent-check.$(printf '%s' "$project" | cksum | cut -d' ' -f1)"
+# The tree that holds the check for a folder: the folder's own when it is a
+# checkout, or the root of its worktree. Prints nothing when there is none.
+find_root() { # find_root <folder>
+  local top
+  cd "$1" 2>/dev/null || return 1
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ -f "$top/scripts/check.sh" ] || return 1
+  printf '%s\n' "$top"
+}
+
+# Check the tree Claude is working in. In a worktree session CLAUDE_PROJECT_DIR
+# is where the session started, a different tree; the hook input's cwd follows
+# Claude. Without a hook input (run by hand), the script's own checkout is used.
+cwd=""
+if [ ! -t 0 ]; then
+  cwd=$(awk '{ i = index($0, "\"cwd\":"); if (i) { rest = substr($0, i + 6); sub(/^[ ]*"/, "", rest); split(rest, parts, "\""); print parts[1]; } }' | head -n 1)
+fi
+root=$(find_root "$cwd")
+[ -n "$root" ] || root=$(find_root "${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}")
+[ -n "$root" ] || exit 0
+cd "$root" || exit 2
+
+state="${TMPDIR:-/tmp}/pi-agent-check.$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
 log="$state.log"
 tries="$state.tries"
 passed="$state.passed"
-
-cd "$project" || exit 2
-[ -f scripts/check.sh ] || exit 0
 
 # The working tree as it stands, tracked and untracked files alike. The same
 # tree as at the last pass has no new failure to find, so skip the checks.
