@@ -1,5 +1,4 @@
 import { defineConfig } from "@playwright/test";
-import { resolve } from "node:path";
 
 /**
  * Electron E2E: launch the packaged-style app from the built out/ tree.
