@@ -133,7 +133,7 @@ test("nothing else may take the session's one onBeforeRequest listener", () => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (/\.ts$/.test(entry.name) && /\.onBeforeRequest\s*\(/.test(readFileSync(full, "utf8"))) users.push(full.slice(electron.length));
+      else if (/\.ts$/.test(entry.name) && /\.onBeforeRequest\s*\(/.test(readFileSync(full, "utf8"))) users.push(full.slice(electron.length).replaceAll("\\", "/"));
     }
   };
   walk(electron);
