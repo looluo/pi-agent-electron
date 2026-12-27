@@ -16,9 +16,12 @@ export function installIpcBridgeAdapter() {
     return response.json();
   };
   const agent = {
-    // GET /api/agent/[id] — the slimmed status read (#1302).
-    agentState: async (sessionId) => {
-      const response = await globalThis.fetch(`/api/agent/${encodeURIComponent(sessionId)}?systemPrompt=0`);
+    // GET /api/agent/[id]?systemPrompt=0 (slim status) or /api/sessions/[id]/state (mount state).
+    agentState: async (sessionId, options) => {
+      const url = options?.systemPrompt
+        ? `/api/sessions/${encodeURIComponent(sessionId)}/state`
+        : `/api/agent/${encodeURIComponent(sessionId)}?systemPrompt=0`;
+      const response = await globalThis.fetch(url);
       const body = await response.json().catch(() => null);
       if (!response.ok) return { running: false, status: response.status, error: body?.error ?? `HTTP ${response.status}` };
       return body;
@@ -30,7 +33,7 @@ export function installIpcBridgeAdapter() {
       const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) };
       const response = await globalThis.fetch(`/api/agent/${encodeURIComponent(sessionId)}`, init);
       const body = await response.json().catch(() => ({}));
-      if (!response.ok || body.error) return { ok: false, error: body.error ?? `HTTP ${response.status}`, code: body.code, accepted: body.accepted, ...body };
+      if (!response.ok || body.error) return { ok: false, status: response.status, error: body.error ?? `HTTP ${response.status}`, code: body.code, accepted: body.accepted, ...body };
       return { ok: true, data: body.data ?? null };
     },
     // /api/agent/new — the fork's bridge takes the ensure_session command
@@ -75,6 +78,7 @@ export function installIpcBridgeAdapter() {
     },
     sessionsGet: async (sessionId, options = {}) => {
       const params = new URLSearchParams({ format: "summary" });
+      if (options.deferUploads) params.set("deferUploads", "1");
       if (options.force) params.set("force", "1");
       if (options.tail) params.set("tail", String(options.tail));
       const response = await globalThis.fetch(`/api/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`);
@@ -83,7 +87,7 @@ export function installIpcBridgeAdapter() {
         return {
           ...(response.status === 404 ? { notFound: true } : {}),
           status: response.status,
-          error: body?.error ?? `HTTP ${response.status}`,
+          error: `HTTP ${response.status}`,
         };
       }
       return body;
@@ -94,8 +98,10 @@ export function installIpcBridgeAdapter() {
       if (options.before) params.set("before", options.before);
       if (options.leafId) params.set("leafId", options.leafId);
       if (options.tail) params.set("tail", String(options.tail));
+      if (options.through) params.set("through", options.through);
       if (options.deferThinking) params.set("deferThinking", "1");
       if (options.deferMedia) params.set("deferMedia", "1");
+      if (options.deferUploads) params.set("deferUploads", "1");
       const query = params.toString();
       return call(`/api/sessions/${encodeURIComponent(sessionId)}/context${query ? `?${query}` : ""}`);
     },
@@ -104,7 +110,7 @@ export function installIpcBridgeAdapter() {
     // The event stream: an EventSource the tests can drive, translated into
     // IpcAgentEventSource frames (open / event / closed).
     subscribeAgentEvents: (sessionId, onFrame) => {
-      const source = new globalThis.EventSource(`/api/agent/${encodeURIComponent(sessionId)}/events?holder=electron-main`);
+      const source = new globalThis.EventSource(`/api/agent/${encodeURIComponent(sessionId)}/events?holder=electron-main&outputDeltas=1`);
       let opened = false;
       source.onmessage = (message) => {
         // The mock flips readyState to 1 inside emit(); mirror the first

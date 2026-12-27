@@ -22,7 +22,7 @@ if (typeof window !== "undefined" && typeof (window as { process?: unknown }).pr
 // Mirrors the retired Next.js app/page.tsx composition.
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <I18nProvider>
+    <I18nProvider waitForLocale>
       <AppShell />
     </I18nProvider>
   </StrictMode>,

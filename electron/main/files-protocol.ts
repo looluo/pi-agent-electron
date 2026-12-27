@@ -5,7 +5,7 @@ import {
   filePathFromSegments,
   handleHtmlPreviewGet,
 } from "./services/files";
-import { sessionToolResultImage } from "./services/sessions";
+import { sessionHistoryImage } from "./services/sessions";
 import { installPifileRequestGuard } from "./pifile-request-guard";
 
 /**
@@ -86,13 +86,18 @@ async function handleSessionEntryGet(url: URL): Promise<Response> {
   const segments = url.pathname.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
   const [sessionId, entriesLiteral, entryId, action] = segments;
   const blockIndexParam = url.searchParams.get("blockIndex");
-  const blockIndex = blockIndexParam === null ? Number.NaN : Number(blockIndexParam);
+  const blockIndex = blockIndexParam && /^\d+$/.test(blockIndexParam) ? Number(blockIndexParam) : Number.NaN;
 
-  if (entriesLiteral !== "entries" || action !== "tool-result-image") {
+  const role = action === "tool-result-image"
+    ? "toolResult"
+    : action === "user-image"
+      ? "user"
+      : null;
+  if (entriesLiteral !== "entries" || !role) {
     return jsonError("Unknown session resource", 404);
   }
 
-  const result = await sessionToolResultImage(sessionId ?? "", entryId ?? "", blockIndex);
+  const result = await sessionHistoryImage(sessionId ?? "", entryId ?? "", blockIndex, role);
   if ("error" in result) {
     return jsonError(result.error, result.status);
   }
@@ -103,7 +108,7 @@ async function handleSessionEntryGet(url: URL): Promise<Response> {
     headers: {
       "Content-Type": result.mime,
       "Content-Length": String(result.bytes.byteLength),
-      "Cache-Control": "private, no-cache",
+      "Cache-Control": "private, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
     },
   });

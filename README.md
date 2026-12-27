@@ -30,7 +30,7 @@ npm run test:e2e       # launches the built app; three specs send live prompts t
 
 ```
 electron/           main process (services + IPC registration) and preload bridge
-pi-web/src/         renderer (React SPA, forked from agegr/pi-web at v0.8.9, synced through v0.23.0)
+pi-web/src/         renderer (React SPA, forked from agegr/pi-web at v0.8.9, synced through v0.25.0)
 out/                build output (main.mjs, preload.js, renderer/)
 release/            electron-builder output (portable directory)
 ```

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "fs";
 import { basename, dirname, extname, join, relative, sep } from "path";
 import {
+  CONFIG_DIR_NAME,
   DefaultPackageManager,
   getAgentDir,
   SettingsManager,
@@ -23,7 +24,7 @@ import type {
   PluginsResponse,
 } from "@/lib/api-types";
 
-type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
+type PluginAction = "install" | "remove" | "update" | "disable" | "enable" | "disable-extension" | "enable-extension";
 
 function emptyCounts(): PluginResourceCounts {
   return { extensions: 0, skills: 0, prompts: 0, themes: 0 };
@@ -399,6 +400,49 @@ async function removePackage(
   return true;
 }
 
+/**
+ * Switches one standalone extension the way pi's `pi config` does
+ * (`toggleTopLevelResource()` in its config selector): the pattern is the
+ * extension's path relative to its base dir (the auto-discovery folder's, or
+ * the scope's settings folder: the agent dir or the project's `.pi`); `+`/`-`/`!`
+ * entries whose target is that pattern go (plain entries stay), and one
+ * `+pattern` or `-pattern` is appended to the scope's `extensions`. Only an
+ * extension the scope lists is written, never a path the request makes up.
+ * Returns false when the scope lists no such extension.
+ */
+async function setStandaloneExtensionEnabled(
+  packageManager: DefaultPackageManager,
+  settingsManager: SettingsManager,
+  { cwd, agentDir, path, scope, enabled }: {
+    cwd: string;
+    agentDir: string;
+    path: string;
+    scope: PluginScope;
+    enabled: boolean;
+  },
+): Promise<boolean> {
+  const resolved = await packageManager.resolve(async () => "skip");
+  const resource = resolved.extensions.find((item) => (
+    item.metadata.origin === "top-level"
+    && toPluginScope(item.metadata.scope) === scope
+    && item.path === path
+  ));
+  if (!resource) return false;
+  const baseDir = resource.metadata.baseDir ?? (scope === "project" ? join(cwd, CONFIG_DIR_NAME) : agentDir);
+  const pattern = resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path);
+  const settings = scope === "project" ? settingsManager.getProjectSettings() : settingsManager.getGlobalSettings();
+  const next = (settings.extensions ?? []).filter((entry) => (
+    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) || entry.slice(1) !== pattern
+  ));
+  next.push(`${enabled ? "+" : "-"}${pattern}`);
+  if (scope === "project") settingsManager.setProjectExtensionPaths(next);
+  else settingsManager.setExtensionPaths(next);
+  await settingsManager.flush();
+  const [failed] = settingsManager.drainErrors();
+  if (failed) throw new Error(failed.path ? `${failed.path}: ${failed.error.message}` : failed.error.message);
+  return true;
+}
+
 /** An enabled entry that is an object: it filters the package's resources, or
  *  sets `autoload`. Disabling replaces its resource lists, and Pi Web keeps no
  *  copy, so enabling it again cannot bring the filters back. */
@@ -462,6 +506,7 @@ export async function pluginsAction(body: {
   action?: PluginAction;
   source?: string;
   scope?: PluginScope;
+  path?: unknown;
   cwd?: string;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
@@ -534,6 +579,20 @@ export async function pluginsAction(body: {
       // source as CLI input relative to the cwd (see removePackage), so a local
       // entry stored relative to its settings folder would not be found.
       if (!source || !isLocalPackageSource(source)) await packageManager.update(source);
+    } else if (body.action === "disable-extension" || body.action === "enable-extension") {
+      if (typeof body.path !== "string" || !body.path) {
+        return { status: 400, body: { error: "path required" } };
+      }
+      const found = await setStandaloneExtensionEnabled(packageManager, settingsManager, {
+        cwd: body.cwd,
+        agentDir,
+        path: body.path,
+        scope,
+        enabled: body.action === "enable-extension",
+      });
+      if (!found) {
+        return { status: 404, body: { error: `No matching extension found for ${body.path}` } };
+      }
     } else if (body.action === "disable") {
       if (!source) return { status: 400, body: { error: "source required" } };
       setPackageDisabled(settingsManager, source, scope, true);

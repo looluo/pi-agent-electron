@@ -38,6 +38,7 @@ import {
   resolveHtmlPreviewFile,
 } from "@/lib/html-preview";
 import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
+import { compareFileNames } from "@/lib/search-tree";
 
 /**
  * Port of app/api/files/[...path] (GET) and app/api/html-preview/[token]/[...path],
@@ -354,7 +355,7 @@ export async function handleFilesGet(
       })
       .sort((a, b) => {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        return a.name.localeCompare(b.name);
+        return compareFileNames(a.name, b.name);
       });
 
     return json({
