@@ -14,6 +14,7 @@ import {
   withSubagentDisplayStatus,
 } from "@/lib/rpc-manager";
 import {
+  branchHolds,
   buildSessionContext,
   getSessionListVersion,
   invalidateSessionListCache,
@@ -25,6 +26,8 @@ import {
   openSessionManager,
   resolveSessionPath,
 } from "@/lib/session-reader";
+import { readEntryLabels } from "@/lib/entry-labels";
+import { isBlankUserMessage } from "@/lib/message-display";
 import { readSessionEntryById } from "@/lib/session-entry-read";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
 import { deleteSessions, MAX_SESSION_DELETE_IDS } from "@/lib/session-delete";
@@ -94,7 +97,7 @@ export async function sessionsSearch(query: string) {
 /** Port of app/api/sessions/[id] (GET) — full session payload for the viewer. */
 export async function sessionsGet(
   id: string,
-  options: { deferThinking?: boolean; deferMedia?: boolean; tail?: number; force?: boolean; tree?: "summary" } = {},
+  options: { deferThinking?: boolean; deferMedia?: boolean; deferUploads?: boolean; tail?: number; force?: boolean; tree?: "summary" } = {},
 ) {
   return guarded(async () => {
   const rpc = getRpcSession(id);
@@ -126,6 +129,8 @@ export async function sessionsGet(
   const latestEntry = entries[entries.length - 1] as { id?: string } | undefined;
   const summaryTree = options.tree === "summary";
   const tree = summaryTree ? toSummaryTree(projectTreeForResponse(sm.getTree())) : projectTreeForResponse(sm.getTree());
+  // Beside the tree, not in it: the projection folds an entry into its chain, and the summary keeps no labels.
+  const labels = readEntryLabels(entries, (entryId) => sm.getLabel(entryId));
   const rawTail = Number(options.tail);
   const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
   // pi's notices.* (#1265): cache, cost and provider notices on the messages they follow.
@@ -138,8 +143,9 @@ export async function sessionsGet(
   const context = attachTranscriptNotices(buildSessionContext(entries, leafId, {
     deferThinking: options.deferThinking,
     deferToolResultImages: options.deferMedia,
+    deferUploads: options.deferUploads,
     tail,
-    sessionId: id, // local: lazy URLs for historical tool-result images
+    sessionId: id,
   }), transcriptNotices);
   const snapshotRevision = computeSessionRevision({
     filePath,
@@ -156,7 +162,7 @@ export async function sessionsGet(
   // keep monotonic token/cost counters across compaction and page reloads.
   const stats = computeSessionStats(ownEntries);
   const sessionName = sm.getSessionName();
-  const firstUserEntry = entries.find((entry) => entry.type === "message" && entry.message.role === "user");
+  const firstUserEntry = entries.find((entry) => entry.type === "message" && entry.message.role === "user" && !isBlankUserMessage(entry.message));
   const firstUserMessage = firstUserEntry?.type === "message" ? firstUserEntry.message : undefined;
 
   const header = sm.getHeader();
@@ -208,6 +214,7 @@ export async function sessionsGet(
       context,
       stats,
       totalActiveMs,
+      ...(labels ? { labels } : {}),
       // Persisted tool selection (chat-only sessions, upstream a5738cf):
       // top-level — SessionData.toolNames, not part of info.
       ...(toolNames !== undefined ? { toolNames } : {}),
@@ -218,7 +225,7 @@ export async function sessionsGet(
 /** Port of app/api/sessions/[id]/context (GET). */
 export async function sessionsContext(
   id: string,
-  options: { leafId?: string; deferThinking?: boolean; deferMedia?: boolean; tail?: number; before?: string } = {},
+  options: { leafId?: string; deferThinking?: boolean; deferMedia?: boolean; deferUploads?: boolean; tail?: number; before?: string; through?: string } = {},
 ) {
   const rpc = getRpcSession(id);
   const liveRpc = rpc?.isAlive() ? rpc : undefined;
@@ -231,11 +238,17 @@ export async function sessionsContext(
   const rawTail = Number(options.tail);
   const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
   const before = options.before ?? undefined;
+  // `through` (a search hit) extends the page down to that entry, however far.
+  const through = options.through ?? undefined;
 
   const sm = liveRpc?.inner.sessionManager ?? openSessionManager(filePath!);
   const entries = sm.getEntries();
   // Without a leaf, pi's own, as the full read walks from: the reply names it.
   const branchLeafId = options.leafId ?? sm.getLeafId();
+  // A hit on another branch: no page, rather than the whole branch searched for it.
+  if (through && !branchHolds(entries, before ?? branchLeafId, through)) {
+    return { context: null, tail, before: before ?? null, leafId: branchLeafId };
+  }
   const transcriptNotices = readSessionTranscriptNotices({
     entries: entries,
     cwd: sm.getHeader()?.cwd ?? "",
@@ -247,8 +260,10 @@ export async function sessionsContext(
   const context = attachTranscriptNotices(buildSessionContext(entries, before ?? branchLeafId, {
     deferThinking: options.deferThinking,
     deferToolResultImages: options.deferMedia,
+    deferUploads: options.deferUploads,
     tail,
     excludeLeaf: Boolean(before),
+    through,
     sessionId: id,
   }), transcriptNotices);
   return { context, tail, before: before ?? null, leafId: branchLeafId };
@@ -359,12 +374,13 @@ export async function sessionsThinking(id: string, entryId: string, blockIndex: 
   return { thinking: block.thinking };
 }
 
-/** Port of app/api/sessions/[id]/entries/[entryId]/tool-result-image (GET) —
- *  serves a historical tool-result image on demand (lazy pifile:// URLs). */
-export async function sessionToolResultImage(
+/** Port of app/api/sessions/[id]/entries/[entryId]/{tool-result-image,user-image} (GET) —
+ *  serves a historical tool-result or user-uploaded image on demand (lazy pifile:// URLs). */
+export async function sessionHistoryImage(
   id: string,
   entryId: string,
   blockIndex: number,
+  role: "user" | "toolResult",
 ): Promise<{ bytes: Uint8Array; mime: string } | { error: string; status: number }> {
   if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) {
     return { error: "Valid blockIndex is required", status: 400 };
@@ -374,12 +390,12 @@ export async function sessionToolResultImage(
   if (!read) return { error: "Session not found", status: 404 };
 
   const { entry } = read;
-  if (!entry || entry.type !== "message" || entry.message.role !== "toolResult") {
-    return { error: "Tool result not found", status: 404 };
+  if (!entry || entry.type !== "message" || entry.message.role !== role || !Array.isArray(entry.message.content)) {
+    return { error: "Message not found", status: 404 };
   }
 
   const image = readBase64Image(entry.message.content[blockIndex]);
-  if (!image) return { error: "Tool result image not found", status: 404 };
+  if (!image) return { error: "Message image not found", status: 404 };
   if (!TOOL_RESULT_IMAGE_MIMES.has(image.mime)) {
     return { error: "Unsupported image type", status: 415 };
   }
@@ -388,6 +404,14 @@ export async function sessionToolResultImage(
   if (!bytes) return { error: "Invalid or oversized image data", status: 413 };
 
   return { bytes, mime: image.mime };
+}
+
+export function sessionToolResultImage(
+  id: string,
+  entryId: string,
+  blockIndex: number,
+): Promise<{ bytes: Uint8Array; mime: string } | { error: string; status: number }> {
+  return sessionHistoryImage(id, entryId, blockIndex, "toolResult");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -44,7 +44,7 @@ export interface PiBridge {
     thinkingLevel?: string;
   }>>;
   agentCommand(sessionId: string, command: unknown): Promise<IpcResult<unknown>>;
-  agentState(sessionId: string): Promise<{ running: boolean; state?: unknown; error?: string; status?: number }>;
+  agentState(sessionId: string, options?: { systemPrompt?: boolean }): Promise<{ running: boolean; state?: unknown; error?: string; status?: number }>;
   agentLease(sessionId: string): Promise<{ running: boolean; awaitingInput: boolean; subagentsActive: boolean } | null>;
   agentRunning(): Promise<{
     sessionListVersion?: number;
@@ -60,8 +60,8 @@ export interface PiBridge {
   subscribeAgentEvents(sessionId: string, onFrame: (frame: AgentEventFrame) => void): () => void;
   sessionsList(force?: boolean, summary?: boolean): Promise<unknown>;
   sessionsSearch(query: string): Promise<{ status: number; body?: unknown }>;
-  sessionsGet(id: string, options?: { deferThinking?: boolean; deferMedia?: boolean; tail?: number; force?: boolean; tree?: "summary" }): Promise<unknown>;
-  sessionsContext(id: string, options?: { leafId?: string; deferThinking?: boolean; deferMedia?: boolean; tail?: number; before?: string }): Promise<unknown>;
+  sessionsGet(id: string, options?: { deferThinking?: boolean; deferMedia?: boolean; deferUploads?: boolean; tail?: number; force?: boolean; tree?: "summary" }): Promise<unknown>;
+  sessionsContext(id: string, options?: { leafId?: string; deferThinking?: boolean; deferMedia?: boolean; deferUploads?: boolean; tail?: number; before?: string; through?: string }): Promise<unknown>;
   sessionsRename(id: string, name: string): Promise<unknown>;
   sessionsDelete(id: string): Promise<unknown>;
   sessionsDeleteBatch(ids: string[]): Promise<{ status: number; body: Record<string, unknown> }>;

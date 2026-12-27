@@ -1,4 +1,4 @@
-import type { ServerAgentEvent } from "@/lib/agent-events";
+import type { AgentWireEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "@/lib/agent-events";
 import {
   AGENT_EVENT_HEARTBEAT_MS,
   isEventIncludedInSnapshot,
@@ -7,7 +7,9 @@ import {
 } from "@/lib/agent-event-wire";
 import type { AgentSessionWrapper } from "@/lib/rpc-manager";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
+import { wasSessionDeleted } from "@/lib/session-delete";
 import { resolveSessionPath } from "@/lib/session-reader";
+import { ToolOutputEncoder } from "@/lib/tool-output-delta";
 import type { WebContents } from "electron";
 
 /**
@@ -86,30 +88,60 @@ export async function openAgentEvents(
   send(subscription, { kind: "open" });
 
   // Resolve or start the session without blocking the caller.
-  const sessionPromise = (async (): Promise<AgentSessionWrapper> => {
-    const existing = getRpcSession(sessionId);
-    if (existing?.isAlive()) return existing;
-    const filePath = await resolveSessionPath(sessionId);
-    if (!filePath) throw new Error("Session not found");
-    const { session } = await startRpcSession(sessionId, filePath, undefined);
-    return session;
-  })();
-
+  let session: AgentSessionWrapper;
   try {
-    const session = await sessionPromise;
+    const existing = getRpcSession(sessionId);
+    if (existing?.isAlive()) {
+      session = existing;
+    } else {
+      const filePath = await resolveSessionPath(sessionId);
+      if (!filePath) {
+        if (wasSessionDeleted(sessionId)) {
+          // A page still on a session deleted elsewhere leaves it, as after ctx.shutdown().
+          const ended: AgentWireEvent = { type: "session_ended", sessionId };
+          send(subscription, { kind: "event", data: JSON.stringify(ended) });
+          send(subscription, { kind: "closed" });
+          dropAgentEvents(token);
+          return;
+        }
+        throw new Error("Session not found");
+      }
+      const started = await startRpcSession(sessionId, filePath, undefined);
+      session = started.session;
+    }
+
+    if (subscription.closed) return;
 
     const buffered: ServerAgentEvent[] = [];
     let snapshotPublished = false;
     // Coalesced tool updates: latest partial result per tool call, flushed on a
-    // short timer so a burst crosses the IPC boundary once per call.
-    const pendingToolUpdates = new Map<string, ServerAgentEvent>();
+    // short timer so a burst crosses the IPC boundary once per call, encoded as
+    // output deltas (lib/tool-output-delta.ts).
+    const pendingToolUpdates = new Map<string, ToolExecutionUpdateWireEvent>();
+    const toolOutputs = new ToolOutputEncoder();
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const flushToolUpdates = () => {
       flushTimer = null;
-      for (const update of pendingToolUpdates.values()) {
-        forward(update, session.streamingMessage);
-      }
+      const updates = [...pendingToolUpdates.values()];
       pendingToolUpdates.clear();
+      for (const update of updates) {
+        send(subscription, { kind: "event", data: JSON.stringify(toolOutputs.encode(update)) });
+        toolOutputs.note(update);
+      }
+    };
+    const sendClientEvent = (clientEvent: AgentWireEvent) => {
+      if (clientEvent.type === "tool_execution_update") {
+        pendingToolUpdates.set(clientEvent.toolCallId, clientEvent);
+        flushTimer ??= setTimeout(flushToolUpdates, TOOL_UPDATE_COALESCE_MS);
+        return;
+      }
+      if (clientEvent.type === "tool_execution_end") {
+        pendingToolUpdates.delete(clientEvent.toolCallId);
+      } else if (clientEvent.type === "agent_end") {
+        pendingToolUpdates.clear();
+      }
+      toolOutputs.settle(clientEvent);
+      send(subscription, { kind: "event", data: JSON.stringify(clientEvent) });
     };
     const forward = (event: ServerAgentEvent, snapshot: unknown) => {
       if (isEventIncludedInSnapshot(event, snapshot)) return;
@@ -117,18 +149,24 @@ export async function openAgentEvents(
       // card; forwarded here it would show as a top-level running tool.
       if (isNestedToolExecutionEvent(event)) return;
       const clientEvent = toClientAgentEvent(event);
-      if (clientEvent) send(subscription, { kind: "event", data: JSON.stringify(clientEvent) });
+      if (clientEvent) sendClientEvent(clientEvent);
     };
 
     const stopListening = session.onEvent((event: ServerAgentEvent) => {
+      if (event.type === "session_ended") {
+        send(subscription, { kind: "event", data: JSON.stringify(event) });
+        send(subscription, { kind: "closed" });
+        dropAgentEvents(token);
+        return;
+      }
+      if (event.type === "session_shutdown") {
+        send(subscription, { kind: "closed" });
+        dropAgentEvents(token);
+        return;
+      }
       if (!snapshotPublished) {
         // Bounded pre-snapshot buffering (6b0c6a5 adapted): drop repairable
         // events first, then oldest non-droppables, rather than grow forever.
-        if (event.type === "tool_execution_update") {
-          pendingToolUpdates.set(String(event.toolCallId), event);
-          if (!flushTimer) flushTimer = setTimeout(flushToolUpdates, TOOL_UPDATE_COALESCE_MS);
-          return;
-        }
         buffered.push(event);
         if (buffered.length > BUFFER_HIGH_WATER_EVENTS) {
           const droppable = buffered.findIndex((e) => isDroppableEvent(e));
@@ -136,15 +174,6 @@ export async function openAgentEvents(
           else buffered.shift();
         }
         return;
-      }
-      if (event.type === "tool_execution_update") {
-        pendingToolUpdates.set(String(event.toolCallId), event);
-        if (!flushTimer) flushTimer = setTimeout(flushToolUpdates, TOOL_UPDATE_COALESCE_MS);
-        return;
-      }
-      if (flushTimer) {
-        clearTimeout(flushTimer);
-        flushToolUpdates();
       }
       forward(event, session.streamingMessage);
     });
@@ -161,17 +190,26 @@ export async function openAgentEvents(
       clearInterval(heartbeat);
       if (flushTimer) clearTimeout(flushTimer);
       flushTimer = null;
+      pendingToolUpdates.clear();
       stopListening();
     };
 
     const snapshot = session.streamingMessage;
     send(subscription, {
       kind: "event",
-      data: JSON.stringify({ type: "connected", sessionId, isStreaming: session.isStreaming }),
+      data: JSON.stringify({
+        type: "connected",
+        sessionId,
+        isStreaming: session.isStreaming,
+        pendingExtensionUiIds: buffered.flatMap((event) => (
+          event.type === "extension_ui_request" && typeof event.id === "string" ? [event.id] : []
+        )),
+      }),
     });
+    for (const event of session.extensionFrameEvents?.() ?? []) forward(event, snapshot);
     for (const event of buffered) forward(event, snapshot);
     if (snapshot !== undefined && snapshot !== null) {
-      send(subscription, { kind: "event", data: JSON.stringify({ type: "message_start", message: snapshot }) });
+      forward({ type: "message_start", message: snapshot }, undefined);
     }
     snapshotPublished = true;
   } catch (error) {

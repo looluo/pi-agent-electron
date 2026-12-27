@@ -23,7 +23,7 @@ const api: PiBridge = {
   agentNew: (body: unknown) => ipcRenderer.invoke("pi:agent:new", body),
   agentCommand: (sessionId: string, command: unknown) =>
     ipcRenderer.invoke("pi:agent:command", sessionId, command),
-  agentState: (sessionId: string) => ipcRenderer.invoke("pi:agent:state", sessionId),
+  agentState: (sessionId: string, options?: { systemPrompt?: boolean }) => ipcRenderer.invoke("pi:agent:state", sessionId, options),
   agentLease: (sessionId: string) => ipcRenderer.invoke("pi:agent:lease", sessionId),
   agentRunning: () => ipcRenderer.invoke("pi:agent:running"),
   agentBashOutput: (sessionId: string, path: string) =>
@@ -47,9 +47,9 @@ const api: PiBridge = {
   // sessions
   sessionsList: (force?: boolean, summary?: boolean) => ipcRenderer.invoke("pi:sessions:list", force, summary),
   sessionsSearch: (query: string) => ipcRenderer.invoke("pi:sessions:search", query),
-  sessionsGet: (id: string, options?: { deferThinking?: boolean; deferMedia?: boolean; tail?: number; force?: boolean; tree?: "summary" }) =>
+  sessionsGet: (id: string, options?: { deferThinking?: boolean; deferMedia?: boolean; deferUploads?: boolean; tail?: number; force?: boolean; tree?: "summary" }) =>
     ipcRenderer.invoke("pi:sessions:get", id, options),
-  sessionsContext: (id: string, options?: { leafId?: string; deferThinking?: boolean; deferMedia?: boolean; tail?: number; before?: string }) =>
+  sessionsContext: (id: string, options?: { leafId?: string; deferThinking?: boolean; deferMedia?: boolean; deferUploads?: boolean; tail?: number; before?: string; through?: string }) =>
     ipcRenderer.invoke("pi:sessions:context", id, options),
   sessionsRename: (id: string, name: string) => ipcRenderer.invoke("pi:sessions:rename", id, name),
   sessionsDelete: (id: string) => ipcRenderer.invoke("pi:sessions:delete", id),
